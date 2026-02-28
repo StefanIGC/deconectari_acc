@@ -5,6 +5,7 @@
   --muted: #5f6c84;
   --line: #d8dfeb;
   --accent: #0b69d8;
+  --accent-soft: #e8f1ff;
 }
 
 * {
@@ -36,7 +37,12 @@ h1 {
   font-size: 1.3rem;
 }
 
-button {
+.toolbar {
+  display: flex;
+  gap: 8px;
+}
+
+.toolbar button {
   width: fit-content;
   border: 0;
   border-radius: 8px;
@@ -47,9 +53,31 @@ button {
   cursor: pointer;
 }
 
-button:disabled {
+.toolbar button:disabled {
   opacity: 0.7;
   cursor: wait;
+}
+
+.tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.tab {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--text);
+  padding: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tab.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: #0a4f9f;
 }
 
 .status {
@@ -120,4 +148,16 @@ button:disabled {
 .empty {
   margin: 0;
   color: var(--muted);
+}
+
+@media (max-width: 900px) {
+  .tabs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .tabs {
+    grid-template-columns: 1fr;
+  }
 }

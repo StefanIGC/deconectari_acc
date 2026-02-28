@@ -1,13 +1,19 @@
-const startBtn = document.getElementById("startScrape");
+const refreshBtn = document.getElementById("refreshBtn");
+const tabsEl = document.getElementById("tabs");
 const statusEl = document.getElementById("status");
 const resultsEl = document.getElementById("results");
 
-const CATEGORY_ORDER = [
-  "Avarieri canalizare",
-  "Avarieri apeduct",
-  "Sistari curente",
-  "Sistari planificate"
-];
+const TABS = ["Sistări planificate", "Sistări curente", "Avarieri apeduct", "Avarieri canalizare"];
+const TAB_CANON = {
+  "Sistări planificate": "Sistari planificate",
+  "Sistări curente": "Sistari curente",
+  "Avarieri apeduct": "Avarieri apeduct",
+  "Avarieri canalizare": "Avarieri canalizare"
+};
+
+let activeTab = TABS[0];
+let groupedData = new Map();
+let totalLoaded = 0;
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -23,87 +29,127 @@ function normalize(value) {
   return String(value ?? "").trim();
 }
 
-function groupRecords(records) {
-  const grouped = new Map();
+function normalizeCategory(value) {
+  const raw = normalize(value)
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
 
-  for (const category of CATEGORY_ORDER) {
-    grouped.set(category, new Map());
+  if (raw.includes("sistari planificate")) return "Sistari planificate";
+  if (raw.includes("sistari curente")) return "Sistari curente";
+  if (raw.includes("avarieri apeduct")) return "Avarieri apeduct";
+  if (raw.includes("avarieri canalizare")) return "Avarieri canalizare";
+  return null;
+}
+
+function initGroupedData() {
+  const map = new Map();
+  for (const tab of TABS) {
+    map.set(TAB_CANON[tab], new Map());
   }
+  return map;
+}
+
+function groupRecords(records) {
+  const categoryMap = initGroupedData();
 
   for (const item of records) {
     const fields = item?.parsed_fields || {};
-    const category = normalize(fields.Categorie) || "Sistari curente";
-    const sector = normalize(fields.Sector) || "Raion necunoscut";
+    const category = normalizeCategory(fields.Categorie || fields.Sectiune);
+    if (!category) continue;
 
-    if (!grouped.has(category)) {
-      grouped.set(category, new Map());
-    }
+    const raion = normalize(fields.Sector) || "Raion necunoscut";
+    if (!categoryMap.has(category)) categoryMap.set(category, new Map());
 
-    const sectorMap = grouped.get(category);
-    if (!sectorMap.has(sector)) {
-      sectorMap.set(sector, []);
-    }
-
-    sectorMap.get(sector).push(item);
+    const raionMap = categoryMap.get(category);
+    if (!raionMap.has(raion)) raionMap.set(raion, []);
+    raionMap.get(raion).push(item);
   }
 
-  return grouped;
+  return categoryMap;
 }
 
-function renderAddressRow(item) {
-  const fields = item?.parsed_fields || {};
-  const fisa = normalize(fields["Numar fisa"]) || "-";
-  const adresa = normalize(fields.Adresa) || "-";
-  const motiv = normalize(fields.Motiv) || "-";
+function renderRows(items) {
+  return items
+    .map((item) => {
+      const fields = item?.parsed_fields || {};
+      const fisa = normalize(fields["Numar fisa"]) || "-";
+      const adresa = normalize(fields.Adresa) || "-";
+      const motiv = normalize(fields.Motiv) || "-";
 
-  return `
-    <li class="address-row">
-      <p><strong>${escapeHtml(adresa)}</strong></p>
-      <p>Fisa: ${escapeHtml(fisa)}</p>
-      <p>Motiv: ${escapeHtml(motiv)}</p>
-    </li>
-  `;
-}
-
-function renderSectorBlock(sectorName, items) {
-  return `
-    <section class="raion-block">
-      <h3>${escapeHtml(sectorName)} <small>(${items.length})</small></h3>
-      <ul class="address-list">
-        ${items.map(renderAddressRow).join("")}
-      </ul>
-    </section>
-  `;
-}
-
-function renderCategoryBlock(categoryName, sectorsMap) {
-  const sectorEntries = [...sectorsMap.entries()].sort(([a], [b]) => a.localeCompare(b, "ro"));
-
-  return `
-    <section class="category-block">
-      <h2>${escapeHtml(categoryName)} <small>(${sectorEntries.length} raioane)</small></h2>
-      ${
-        sectorEntries.length > 0
-          ? sectorEntries.map(([sectorName, items]) => renderSectorBlock(sectorName, items)).join("")
-          : '<p class="empty">Nu exista date in aceasta sectiune.</p>'
-      }
-    </section>
-  `;
-}
-
-function renderRecords(payload) {
-  const records = Array.isArray(payload.records) ? payload.records : [];
-  const grouped = groupRecords(records);
-
-  resultsEl.innerHTML = CATEGORY_ORDER
-    .map((category) => renderCategoryBlock(category, grouped.get(category) || new Map()))
+      return `
+        <li class="address-row">
+          <p><strong>${escapeHtml(adresa)}</strong></p>
+          <p>Fișă: ${escapeHtml(fisa)}</p>
+          <p>Motiv: ${escapeHtml(motiv)}</p>
+        </li>
+      `;
+    })
     .join("");
 }
 
-async function startScrape() {
-  startBtn.disabled = true;
-  statusEl.textContent = "Se colecteaza toate cele 4 sectiuni...";
-  resultsEl.innerHTML = "";
+function countCategoryItems(categoryKey) {
+  const raionMap = groupedData.get(categoryKey) || new Map();
+  return [...raionMap.values()].reduce((sum, items) => sum + items.length, 0);
+}
+
+function renderActiveTab() {
+  const categoryKey = TAB_CANON[activeTab];
+  const raionMap = groupedData.get(categoryKey) || new Map();
+  const groups = [...raionMap.entries()].sort(([a], [b]) => a.localeCompare(b, "ro"));
+
+  if (groups.length === 0) {
+    resultsEl.innerHTML = `
+      <section class="category-block">
+        <h2>${escapeHtml(activeTab)}</h2>
+        <p class="empty">Nu există date în această secțiune.</p>
+      </section>
+    `;
+    statusEl.textContent = `${activeTab}: 0 adrese. Total încărcat: ${totalLoaded}.`;
+    return;
+  }
+
+  resultsEl.innerHTML = `
+    <section class="category-block">
+      <h2>${escapeHtml(activeTab)} <small>(${groups.length} raioane)</small></h2>
+      ${groups
+        .map(
+          ([raion, items]) => `
+            <section class="raion-block">
+              <h3>${escapeHtml(raion)} <small>(${items.length} adrese)</small></h3>
+              <ul class="address-list">${renderRows(items)}</ul>
+            </section>
+          `
+        )
+        .join("")}
+    </section>
+  `;
+
+  statusEl.textContent = `${activeTab}: ${countCategoryItems(categoryKey)} adrese. Total încărcat: ${totalLoaded}.`;
+}
+
+function renderTabs() {
+  tabsEl.innerHTML = TABS.map((tab) => {
+    const activeClass = tab === activeTab ? " is-active" : "";
+    return `<button type="button" class="tab${activeClass}" data-tab="${escapeHtml(tab)}">${escapeHtml(tab)}</button>`;
+  }).join("");
+
+  tabsEl.querySelectorAll(".tab").forEach((button) => {
+    button.addEventListener("click", () => {
+      const tab = button.getAttribute("data-tab");
+      if (!tab || tab === activeTab) return;
+      activeTab = tab;
+      renderTabs();
+      renderActiveTab();
+    });
+  });
+}
+
+async function fetchAllData() {
+  refreshBtn.disabled = true;
+  statusEl.textContent = "Se încarcă toate secțiunile...";
 
   try {
     const response = await fetch("/api/scrape", {
@@ -113,19 +159,32 @@ async function startScrape() {
     });
 
     if (!response.ok) {
-      throw new Error(`Cerere esuata (${response.status})`);
+      let detail = "";
+      try {
+        const errPayload = await response.json();
+        detail = errPayload?.error ? `: ${errPayload.error}` : "";
+      } catch {
+        detail = "";
+      }
+      throw new Error(`Cerere eșuată (${response.status})${detail}`);
     }
 
     const payload = await response.json();
-    renderRecords(payload);
+    const records = Array.isArray(payload.records) ? payload.records : [];
 
-    const sectors = new Set((payload.records || []).map((r) => normalize(r?.parsed_fields?.Sector)).filter(Boolean));
-    statusEl.textContent = `Gata: ${payload.total_records ?? 0} adrese, ${sectors.size} raioane, 4 sectiuni.`;
+    groupedData = groupRecords(records);
+    totalLoaded = records.length;
+
+    renderTabs();
+    renderActiveTab();
   } catch (error) {
     statusEl.textContent = `Eroare: ${error.message}`;
   } finally {
-    startBtn.disabled = false;
+    refreshBtn.disabled = false;
   }
 }
 
-startBtn.addEventListener("click", startScrape);
+refreshBtn.addEventListener("click", fetchAllData);
+renderTabs();
+groupedData = initGroupedData();
+renderActiveTab();

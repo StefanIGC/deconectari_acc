@@ -9,8 +9,11 @@
   <body>
     <main class="app">
       <h1>ACC Disconnections</h1>
-      <button id="startScrape" type="button">Start Fetching</button>
-      <p id="status" class="status" aria-live="polite">Idle</p>
+      <div class="toolbar">
+        <button id="refreshBtn" type="button">Fetch / Refresh</button>
+      </div>
+      <nav id="tabs" class="tabs" aria-label="Categorii"></nav>
+      <p id="status" class="status" aria-live="polite">Apasă Fetch / Refresh.</p>
       <section id="results" class="results" aria-live="polite"></section>
     </main>
 
