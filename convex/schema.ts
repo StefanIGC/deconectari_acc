@@ -50,6 +50,10 @@ export default defineSchema({
     active: v.boolean(),
     firstSeenAt: v.number(),
     lastSeenAt: v.number(),
+    latitude: v.optional(v.number()),
+    longitude: v.optional(v.number()),
+    geocodeQuality: v.optional(v.union(v.literal("exact"), v.literal("approximate"))),
+    geocodeDisplayName: v.optional(v.string()),
   })
     .index("by_source_id", ["sourceId"])
     .index("by_active_category", ["active", "category"])
@@ -68,5 +72,18 @@ export default defineSchema({
     requestedBy: v.optional(v.id("users")),
     sourceUrl: v.string(),
   }).index("by_completed_at", ["completedAt"]),
-});
 
+  geocodeCache: defineTable({
+    queryNormalized: v.string(),
+    latitude: v.number(),
+    longitude: v.number(),
+    displayName: v.string(),
+    quality: v.union(v.literal("exact"), v.literal("approximate")),
+    resolvedAt: v.number(),
+  }).index("by_query", ["queryNormalized"]),
+
+  serviceThrottle: defineTable({
+    service: v.string(),
+    nextAvailableAt: v.number(),
+  }).index("by_service", ["service"]),
+});

@@ -26,6 +26,10 @@ export const mockIncidents: StoredIncident[] = [
     active: true,
     firstSeenAt: now - 86_400_000,
     lastSeenAt: now,
+    latitude: 47.0618,
+    longitude: 28.8572,
+    geocodeQuality: "approximate",
+    geocodeDisplayName: "Poziție aproximativă — Rîșcani",
   },
   {
     sourceId: "demo-2",
@@ -50,6 +54,10 @@ export const mockIncidents: StoredIncident[] = [
     active: true,
     firstSeenAt: now - 10_800_000,
     lastSeenAt: now,
+    latitude: 47.0155,
+    longitude: 28.8416,
+    geocodeQuality: "exact",
+    geocodeDisplayName: "Strada Armenească 26, Chișinău",
   },
   {
     sourceId: "demo-3",
@@ -74,6 +82,10 @@ export const mockIncidents: StoredIncident[] = [
     active: true,
     firstSeenAt: now - 7_200_000,
     lastSeenAt: now,
+    latitude: 47.0387,
+    longitude: 28.8404,
+    geocodeQuality: "exact",
+    geocodeDisplayName: "Strada Albișoara 86/3, Chișinău",
   },
   {
     sourceId: "demo-4",
@@ -98,6 +110,9 @@ export const mockIncidents: StoredIncident[] = [
     active: true,
     firstSeenAt: now - 14_400_000,
     lastSeenAt: now,
+    latitude: 47.0384,
+    longitude: 28.8065,
+    geocodeQuality: "exact",
+    geocodeDisplayName: "Calea Ieșilor 7, Chișinău",
   },
 ];
-

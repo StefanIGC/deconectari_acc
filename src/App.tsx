@@ -15,7 +15,9 @@ import {
   Filter,
   LogIn,
   LogOut,
+  Map as MapIcon,
   MapPin,
+  Radar,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -25,9 +27,11 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../convex/_generated/api";
+import { formatDistance, incidentsWithinRadius, type GeoPoint, type NearbyIncident } from "../shared/geo";
 import { CATEGORY_LABELS, INCIDENT_CATEGORIES, type IncidentCategory, type StoredIncident } from "../shared/incident";
 import { buildAddressSuggestions, matchIncidents, type IncidentMatch } from "../shared/matching";
 import { normalizeText } from "../shared/text";
+import { IncidentMap } from "./IncidentMap";
 import { mockIncidents } from "./mockData";
 
 type Session = {
@@ -50,6 +54,7 @@ type Summary = {
 };
 
 type AuthMode = "login" | "register";
+type LocationResolver = (address: string) => Promise<GeoPoint | null>;
 
 const SESSION_KEY = "apa-aproape-session";
 
@@ -120,6 +125,7 @@ function ConnectedApp() {
   const logoutAction = useAction(api.auth.logout);
   const meAction = useAction(api.auth.me);
   const refreshAction = useAction(api.scrape.refreshNow);
+  const locateAction = useAction(api.geocoding.locateAddress);
   const [session, setSession] = useState<Session | null>(() => readSession());
 
   useEffect(() => {
@@ -150,6 +156,28 @@ function ConnectedApp() {
     return refreshAction({ sessionToken: session.token });
   };
 
+  const locateAddress: LocationResolver = async (address) => {
+    const known = matchIncidents(incidents, address).find(
+      (incident) => incident.matchScore >= 50 && incident.latitude !== undefined && incident.longitude !== undefined,
+    );
+    if (known?.geocodeQuality === "exact") {
+      return {
+        latitude: known.latitude!,
+        longitude: known.longitude!,
+        displayName: known.geocodeDisplayName || known.address,
+        quality: known.geocodeQuality || "exact",
+      };
+    }
+    const located = (await locateAction({ address })) as GeoPoint | null;
+    if (located || !known) return located;
+    return {
+      latitude: known.latitude!,
+      longitude: known.longitude!,
+      displayName: known.geocodeDisplayName || known.address,
+      quality: "approximate",
+    };
+  };
+
   return (
     <Dashboard
       incidents={incidents}
@@ -159,6 +187,7 @@ function ConnectedApp() {
       onAuthenticate={authenticate}
       onLogout={logout}
       onRefresh={refresh}
+      onLocateAddress={locateAddress}
     />
   );
 }
@@ -194,6 +223,20 @@ function DemoApp() {
     return { recordsFound: mockIncidents.length, inserted: 0, updated: mockIncidents.length, deactivated: 0 };
   };
 
+  const locateAddress: LocationResolver = async (address) => {
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    const matched = matchIncidents(mockIncidents, address).find(
+      (incident) => incident.latitude !== undefined && incident.longitude !== undefined,
+    );
+    if (!matched) return { latitude: 47.0105, longitude: 28.8638, displayName: address, quality: "approximate" };
+    return {
+      latitude: matched.latitude!,
+      longitude: matched.longitude!,
+      displayName: matched.geocodeDisplayName || matched.address,
+      quality: matched.geocodeQuality || "exact",
+    };
+  };
+
   return (
     <Dashboard
       incidents={mockIncidents}
@@ -203,6 +246,7 @@ function DemoApp() {
       onAuthenticate={authenticate}
       onLogout={logout}
       onRefresh={refresh}
+      onLocateAddress={locateAddress}
     />
   );
 }
@@ -215,6 +259,7 @@ function Dashboard({
   onAuthenticate,
   onLogout,
   onRefresh,
+  onLocateAddress,
 }: {
   incidents: StoredIncident[];
   summary: Summary;
@@ -223,6 +268,7 @@ function Dashboard({
   onAuthenticate: (mode: AuthMode, username: string, password: string) => Promise<void>;
   onLogout: () => Promise<void>;
   onRefresh: () => Promise<unknown>;
+  onLocateAddress: LocationResolver;
 }) {
   const [address, setAddress] = useState("");
   const [committedAddress, setCommittedAddress] = useState("");
@@ -233,10 +279,19 @@ function Dashboard({
   const [authMode, setAuthMode] = useState<AuthMode>("login");
   const [refreshing, setRefreshing] = useState(false);
   const [refreshMessage, setRefreshMessage] = useState("");
+  const [selectedLocation, setSelectedLocation] = useState<GeoPoint | null>(null);
+  const [locationLoading, setLocationLoading] = useState(false);
+  const [locationError, setLocationError] = useState("");
+  const [radiusMeters, setRadiusMeters] = useState(1_000);
   const searchRef = useRef<HTMLFormElement>(null);
 
   const suggestions = useMemo(() => buildAddressSuggestions(incidents, address), [incidents, address]);
-  const matches = useMemo(() => matchIncidents(incidents, committedAddress), [incidents, committedAddress]);
+  const fuzzyMatches = useMemo(() => matchIncidents(incidents, committedAddress), [incidents, committedAddress]);
+  const geographicMatches = useMemo(
+    () => (selectedLocation ? incidentsWithinRadius(incidents, selectedLocation, radiusMeters) : []),
+    [incidents, radiusMeters, selectedLocation],
+  );
+  const nearbyIds = useMemo(() => new Set(geographicMatches.map((incident) => incident.sourceId)), [geographicMatches]);
   const sectors = useMemo(
     () => [...new Set(incidents.map((incident) => incident.sector).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ro")),
     [incidents],
@@ -259,13 +314,34 @@ function Dashboard({
     return () => document.removeEventListener("mousedown", close);
   }, []);
 
+  const locate = async (value: string) => {
+    setSelectedLocation(null);
+    setLocationError("");
+    setLocationLoading(true);
+    try {
+      const location = await onLocateAddress(value);
+      if (!location) setLocationError("Adresa nu a putut fi localizată pe hartă. Afișăm potrivirile după denumire.");
+      setSelectedLocation(location);
+    } catch (error) {
+      setLocationError(error instanceof Error ? error.message : "Adresa nu a putut fi localizată.");
+    } finally {
+      setLocationLoading(false);
+    }
+  };
+
+  const chooseAddress = (value: string) => {
+    setAddress(value);
+    setCommittedAddress(value);
+    setSuggestionsOpen(false);
+    void locate(value);
+    requestAnimationFrame(() => document.getElementById("address-result")?.scrollIntoView({ behavior: "smooth", block: "center" }));
+  };
+
   const submitAddress = (event?: FormEvent) => {
     event?.preventDefault();
     const value = address.trim();
     if (!value) return;
-    setCommittedAddress(value);
-    setSuggestionsOpen(false);
-    requestAnimationFrame(() => document.getElementById("address-result")?.scrollIntoView({ behavior: "smooth", block: "center" }));
+    chooseAddress(value);
   };
 
   const refresh = async () => {
@@ -290,6 +366,7 @@ function Dashboard({
         </a>
         <nav className="topnav" aria-label="Navigare principală">
           <a href="#incidents">Toate cazurile</a>
+          <a href="#map">Harta</a>
           <a href="https://acc.md/disconnections" target="_blank" rel="noreferrer">Sursa ACC <ExternalLink size={13} /></a>
         </nav>
         {session ? (
@@ -327,7 +404,7 @@ function Dashboard({
                     <button
                       type="button"
                       key={suggestion}
-                      onClick={() => { setAddress(suggestion); setCommittedAddress(suggestion); setSuggestionsOpen(false); }}
+                      onClick={() => chooseAddress(suggestion)}
                     >
                       <MapPin size={15} /> <span>{suggestion}</span>
                     </button>
@@ -335,7 +412,7 @@ function Dashboard({
                 </div>
               )}
             </form>
-            <div className="search-hint"><ShieldCheck size={15} /> Adresa rămâne în browserul tău și nu este salvată.</div>
+            <div className="search-hint"><ShieldCheck size={15} /> Adresa este folosită doar pentru localizare și nu este salvată de aplicație.</div>
           </div>
           <div className="hero-visual" aria-hidden="true">
             <div className="city-card">
@@ -352,8 +429,30 @@ function Dashboard({
         </section>
 
         {committedAddress && (
-          <AddressResult address={committedAddress} matches={matches} onClear={() => { setCommittedAddress(""); setAddress(""); }} />
+          <AddressResult
+            address={committedAddress}
+            matches={selectedLocation ? geographicMatches : fuzzyMatches}
+            radiusMeters={radiusMeters}
+            locationResolved={Boolean(selectedLocation)}
+            locationLoading={locationLoading}
+            locationError={locationError}
+            onClear={() => {
+              setCommittedAddress("");
+              setAddress("");
+              setSelectedLocation(null);
+              setLocationError("");
+            }}
+          />
         )}
+
+        <section className="map-section" id="map">
+          <div className="section-heading map-heading">
+            <div><span className="section-kicker">Hartă interactivă</span><h2>Deconectări în apropiere</h2><p>Vezi toate cazurile localizate și zona verificată în jurul adresei tale.</p></div>
+            <label className="radius-filter"><Radar size={16} /><span>Rază</span><select value={radiusMeters} onChange={(event) => setRadiusMeters(Number(event.target.value))}><option value={500}>500 m</option><option value={1000}>1 km</option><option value={2000}>2 km</option><option value={5000}>5 km</option></select><ChevronDown size={15} /></label>
+          </div>
+          <IncidentMap incidents={incidents} selectedLocation={selectedLocation} radiusMeters={radiusMeters} nearbyIds={nearbyIds} />
+          <p className="map-note"><MapIcon size={15} /> Marcajele punctate indică o poziție aproximativă de sector; marcajele pline au fost localizate după adresă.</p>
+        </section>
 
         <section className="metrics" aria-label="Rezumat date">
           <article><span className="metric-icon teal"><Database size={19} /></span><div><strong>{summary.total}</strong><small>înregistrări active</small></div></article>
@@ -414,28 +513,55 @@ function Dashboard({
   );
 }
 
-function AddressResult({ address, matches, onClear }: { address: string; matches: IncidentMatch[]; onClear: () => void }) {
-  const important = matches.filter((match) => match.matchScore >= 50);
+type SearchResultIncident = IncidentMatch | NearbyIncident;
+
+function AddressResult({
+  address,
+  matches,
+  radiusMeters,
+  locationResolved,
+  locationLoading,
+  locationError,
+  onClear,
+}: {
+  address: string;
+  matches: SearchResultIncident[];
+  radiusMeters: number;
+  locationResolved: boolean;
+  locationLoading: boolean;
+  locationError: string;
+  onClear: () => void;
+}) {
+  const important = matches.filter(
+    (match) => "distanceMeters" in match || ("matchScore" in match && match.matchScore >= 50),
+  );
   const hasRelevant = important.length > 0;
   return (
-    <section className={`address-result ${hasRelevant ? "has-warning" : "is-clear"}`} id="address-result">
-      <div className="result-symbol">{hasRelevant ? <AlertTriangle size={26} /> : <Check size={26} />}</div>
+    <section className={`address-result ${locationLoading ? "is-pending" : hasRelevant ? "has-warning" : "is-clear"}`} id="address-result">
+      <div className="result-symbol">{locationLoading ? <RefreshCw className="spin" size={24} /> : hasRelevant ? <AlertTriangle size={26} /> : <Check size={26} />}</div>
       <div className="result-copy">
         <span>Rezultat pentru</span><h2>{address}</h2>
-        {hasRelevant ? <p>Am găsit <strong>{important.length} {important.length === 1 ? "caz relevant" : "cazuri relevante"}</strong> pe această stradă sau în sectorul apropiat.</p> : <p>Nu am găsit o deconectare activă asociată direct acestei adrese.</p>}
+        {locationLoading ? (
+          <p>Localizăm adresa și calculăm distanța până la fiecare caz…</p>
+        ) : hasRelevant ? (
+          <p>Am găsit <strong>{important.length} {important.length === 1 ? "caz relevant" : "cazuri relevante"}</strong> {locationResolved ? `în raza de ${formatDistance(radiusMeters)}` : "după denumirea străzii sau sector"}.</p>
+        ) : (
+          <p>Nu am găsit o deconectare activă {locationResolved ? `în raza de ${formatDistance(radiusMeters)}` : "asociată direct acestei adrese"}.</p>
+        )}
+        {locationError && <small className="location-error">{locationError}</small>}
       </div>
       <button className="clear-result" onClick={onClear} type="button" aria-label="Șterge rezultatul"><X size={18} /></button>
-      {hasRelevant && <div className="match-list">{important.slice(0, 4).map((incident) => <IncidentCard key={incident.sourceId} incident={incident} compact matchLevel={incident.matchLevel} />)}</div>}
+      {!locationLoading && hasRelevant && <div className="match-list">{important.slice(0, 6).map((incident) => <IncidentCard key={incident.sourceId} incident={incident} compact matchLevel={"matchLevel" in incident ? incident.matchLevel : undefined} distanceMeters={"distanceMeters" in incident ? incident.distanceMeters : undefined} />)}</div>}
     </section>
   );
 }
 
-function IncidentCard({ incident, compact = false, matchLevel }: { incident: StoredIncident; compact?: boolean; matchLevel?: IncidentMatch["matchLevel"] }) {
+function IncidentCard({ incident, compact = false, matchLevel, distanceMeters: distance }: { incident: StoredIncident; compact?: boolean; matchLevel?: IncidentMatch["matchLevel"]; distanceMeters?: number }) {
   const Icon = incidentIcon(incident.category);
   const timing = incident.reconnectAt || incident.disconnectedAt || incident.detectedAt || incident.publishedAt;
   return (
-    <article className={`incident-card tone-${categoryTone(incident.category)} ${compact ? "compact" : ""}`}>
-      <div className="incident-top"><span className="category-icon"><Icon size={18} /></span><span className="category-name">{CATEGORY_LABELS[incident.category]}</span>{matchLevel && <span className="match-badge">{matchLevel === "exact" ? "Adresă" : matchLevel === "street" ? "Stradă" : "Sector"}</span>}{incident.ticketNumber && <span className="ticket">#{incident.ticketNumber}</span>}</div>
+    <article id={`incident-${incident.sourceId}`} className={`incident-card tone-${categoryTone(incident.category)} ${compact ? "compact" : ""}`}>
+      <div className="incident-top"><span className="category-icon"><Icon size={18} /></span><span className="category-name">{CATEGORY_LABELS[incident.category]}</span>{distance !== undefined && <span className="distance-badge">{formatDistance(distance)}</span>}{matchLevel && <span className="match-badge">{matchLevel === "exact" ? "Adresă" : matchLevel === "street" ? "Stradă" : "Sector"}</span>}{incident.ticketNumber && <span className="ticket">#{incident.ticketNumber}</span>}</div>
       <h3><MapPin size={17} /> {incident.address || incident.sector || "Adresă nespecificată"}</h3>
       <p className="reason">{incident.reason || incident.rawText || "Detalii indisponibile"}</p>
       {incident.affectedStreets.length > 0 && <p className="affected"><strong>Străzi afectate:</strong> {incident.affectedStreets.slice(0, 4).join(", ")}{incident.affectedStreets.length > 4 ? "…" : ""}</p>}

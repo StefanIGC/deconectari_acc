@@ -34,6 +34,10 @@ export type StoredIncident = ParsedIncident & {
   active: boolean;
   firstSeenAt: number;
   lastSeenAt: number;
+  latitude?: number;
+  longitude?: number;
+  geocodeQuality?: "exact" | "approximate";
+  geocodeDisplayName?: string;
 };
 
 export const CATEGORY_LABELS: Record<IncidentCategory, string> = {
@@ -42,4 +46,3 @@ export const CATEGORY_LABELS: Record<IncidentCategory, string> = {
   aqueduct_incident: "Avarieri apeduct",
   sewer_incident: "Avarieri canalizare",
 };
-

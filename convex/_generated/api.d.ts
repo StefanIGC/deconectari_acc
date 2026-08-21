@@ -11,6 +11,8 @@
 import type * as auth from "../auth.js";
 import type * as authDb from "../authDb.js";
 import type * as crons from "../crons.js";
+import type * as geocoding from "../geocoding.js";
+import type * as geocodingDb from "../geocodingDb.js";
 import type * as incidents from "../incidents.js";
 import type * as lib_session from "../lib/session.js";
 import type * as scrape from "../scrape.js";
@@ -25,6 +27,8 @@ declare const fullApi: ApiFromModules<{
   auth: typeof auth;
   authDb: typeof authDb;
   crons: typeof crons;
+  geocoding: typeof geocoding;
+  geocodingDb: typeof geocodingDb;
   incidents: typeof incidents;
   "lib/session": typeof lib_session;
   scrape: typeof scrape;

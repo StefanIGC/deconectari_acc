@@ -8,11 +8,17 @@ permite verificarea unei adrese cu autocomplete și potrivire tolerantă la diac
 
 - sistări planificate și curente, avarii de apeduct și canalizare;
 - textul original ACC este păstrat alături de câmpurile normalizate;
+- hartă interactivă cu marcaje pe categorii și poziții aproximative semnalizate distinct;
+- verificarea geografică a incidentelor pe o rază de 500 m, 1 km, 2 km sau 5 km;
+- coordonatele incidentelor sunt geocodate o singură dată și păstrate în Convex;
 - actualizare automată zilnic la `03:17 UTC` prin Convex cron;
 - actualizare manuală disponibilă doar administratorului;
 - conturi de utilizator cu parole bcrypt și sesiuni de 30 de zile;
 - cont administrator inițial `admin / admin` creat la prima autentificare;
 - interfață responsive și mod demonstrativ când Convex nu este încă configurat.
+
+Harta folosește date și tile-uri OpenStreetMap cu atribuirea afișată direct pe hartă. Adresele
+introduse de utilizatori sunt folosite numai la momentul verificării și nu sunt salvate de aplicație.
 
 > `admin / admin` este intenționat doar pentru configurarea inițială. Schimbați parola înainte de a
 > distribui public linkul aplicației.
@@ -37,4 +43,3 @@ npm run check
 
 Convex CLI creează automat `.env.local` cu `CONVEX_DEPLOYMENT` și `VITE_CONVEX_URL` după conectarea
 proiectului. Nu salvați fișierele `.env*` în Git.
-

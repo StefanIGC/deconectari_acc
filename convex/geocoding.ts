@@ -1,0 +1,162 @@
+"use node";
+
+import { v } from "convex/values";
+import { action, internalAction } from "./_generated/server";
+import { internal } from "./_generated/api";
+import type { GeoPoint } from "../shared/geo";
+import type { StoredIncident } from "../shared/incident";
+import { normalizeText } from "../shared/text";
+
+const NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";
+const USER_AGENT = "ApaAproape/1.1 (+https://apa-aproape.stefanchiciuc.workers.dev)";
+
+const CENTROIDS: Array<[string, number, number]> = [
+  ["vadul lui voda", 47.0915, 29.0755],
+  ["ghidighici", 47.0932, 28.7672],
+  ["gratiesti", 47.1002, 28.8172],
+  ["stauceni", 47.0874, 28.8704],
+  ["bubuieci", 46.9939, 28.9512],
+  ["budesti", 47.0632, 29.1082],
+  ["colonita", 47.0348, 28.9584],
+  ["durlesti", 47.0172, 28.7522],
+  ["ialoveni", 46.9431, 28.7778],
+  ["singera", 46.9154, 28.9658],
+  ["tohatin", 47.0452, 28.9701],
+  ["vatra", 47.0741, 28.7355],
+  ["telecentru", 46.9958, 28.8168],
+  ["botanica", 46.9876, 28.8652],
+  ["buiucani", 47.0372, 28.8046],
+  ["centru", 47.0138, 28.8367],
+  ["ciocana", 47.0357, 28.8848],
+  ["riscani", 47.045, 28.8613],
+  ["codru", 46.9758, 28.8197],
+];
+
+type NominatimResult = { lat: string; lon: string; display_name: string };
+type BatchResult = { processed: number; exact: number; approximate: number };
+
+function sleep(delay: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, delay));
+}
+
+function deterministicJitter(seed: string): [number, number] {
+  let hash = 2166136261;
+  for (const character of seed) hash = Math.imul(hash ^ character.charCodeAt(0), 16777619);
+  const latitude = (((hash >>> 8) % 2_001) - 1_000) / 140_000;
+  const longitude = (((hash >>> 19) % 2_001) - 1_000) / 105_000;
+  return [latitude, longitude];
+}
+
+function approximateLocation(sector: string, seed: string): GeoPoint {
+  const normalized = normalizeText(sector);
+  const centroid = CENTROIDS.find(([name]) => normalized.includes(name)) ?? ["chisinau", 47.0105, 28.8638];
+  const [latitudeJitter, longitudeJitter] = deterministicJitter(seed);
+  return {
+    latitude: centroid[1] + latitudeJitter,
+    longitude: centroid[2] + longitudeJitter,
+    displayName: sector ? `Poziție aproximativă — ${sector}` : "Poziție aproximativă — Chișinău",
+    quality: "approximate",
+  };
+}
+
+function cleanHouse(house: string): string {
+  return house.trim().match(/^\d+(?:\/\d+)?(?:\s?[a-z])?/i)?.[0] ?? "";
+}
+
+function cleanLocality(sector: string): string {
+  return sector.split("(")[0].replace(/\bpartial\s+or\.?$/i, "").trim();
+}
+
+function incidentQuery(incident: StoredIncident): string {
+  const house = cleanHouse(incident.house);
+  const primary = (incident.street ? `${incident.street}${house ? ` ${house}` : ""}` : "") || incident.affectedStreets[0] || incident.address;
+  const locality = cleanLocality(incident.sector);
+  const normalizedLocality = normalizeText(locality);
+  const city = !normalizedLocality || ["botanica", "buiucani", "centru", "ciocana", "riscani", "telecentru"].some((name) => normalizedLocality.includes(name))
+    ? "Chișinău"
+    : locality;
+  return [primary, city, "Municipiul Chișinău", "Moldova"].filter(Boolean).join(", ");
+}
+
+async function reserve(ctx: any, spacingMs: number) {
+  const waitMs: number = await ctx.runMutation(internal.geocodingDb.reserveRequest, { spacingMs });
+  if (waitMs > 0) await sleep(waitMs);
+}
+
+async function nominatimSearch(ctx: any, query: string, spacingMs: number): Promise<GeoPoint | null> {
+  await reserve(ctx, spacingMs);
+  const url = new URL(NOMINATIM_URL);
+  url.searchParams.set("q", query);
+  url.searchParams.set("format", "jsonv2");
+  url.searchParams.set("limit", "1");
+  url.searchParams.set("countrycodes", "md");
+  url.searchParams.set("accept-language", "ro");
+  const response = await fetch(url, {
+    headers: { Accept: "application/json", "User-Agent": USER_AGENT },
+  });
+  if (!response.ok) throw new Error(`Serviciul de localizare a răspuns cu statutul ${response.status}.`);
+  const [result] = (await response.json()) as NominatimResult[];
+  if (!result) return null;
+  const latitude = Number(result.lat);
+  const longitude = Number(result.lon);
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
+  return { latitude, longitude, displayName: result.display_name, quality: "exact" };
+}
+
+async function locateIncident(ctx: any, incident: StoredIncident, spacingMs: number): Promise<GeoPoint> {
+  const query = incidentQuery(incident);
+  const queryNormalized = normalizeText(query);
+  const cached: any = await ctx.runQuery(internal.geocodingDb.getCached, { queryNormalized });
+  if (cached) {
+    return {
+      latitude: cached.latitude,
+      longitude: cached.longitude,
+      displayName: cached.displayName,
+      quality: cached.quality,
+    };
+  }
+
+  const point = (await nominatimSearch(ctx, query, spacingMs)) ?? approximateLocation(incident.sector, incident.sourceId);
+  await ctx.runMutation(internal.geocodingDb.saveCached, {
+    queryNormalized,
+    latitude: point.latitude,
+    longitude: point.longitude,
+    displayName: point.displayName,
+    quality: point.quality,
+  });
+  return point;
+}
+
+export const locateAddress = action({
+  args: { address: v.string() },
+  handler: async (ctx, args): Promise<GeoPoint | null> => {
+    const address = args.address.trim();
+    if (address.length < 4 || address.length > 180) throw new Error("Introdu o adresă validă.");
+    return nominatimSearch(ctx, `${address}, Chișinău, Moldova`, 1_100);
+  },
+});
+
+export const backfillMissing = internalAction({
+  args: { limit: v.number(), spacingMs: v.number(), includeApproximate: v.optional(v.boolean()) },
+  handler: async (ctx, args): Promise<BatchResult> => {
+    const incidents: StoredIncident[] = await ctx.runQuery(internal.geocodingDb.listMissingIncidents, {
+      limit: Math.min(Math.max(Math.floor(args.limit), 0), 250),
+      includeApproximate: args.includeApproximate,
+    });
+    let exact = 0;
+    let approximate = 0;
+    for (const incident of incidents) {
+      const point = await locateIncident(ctx, incident, Math.max(1_100, args.spacingMs));
+      if (point.quality === "exact") exact += 1;
+      else approximate += 1;
+      await ctx.runMutation(internal.geocodingDb.setIncidentLocation, {
+        incidentId: incident._id as any,
+        latitude: point.latitude,
+        longitude: point.longitude,
+        geocodeQuality: point.quality,
+        geocodeDisplayName: point.displayName,
+      });
+    }
+    return { processed: incidents.length, exact, approximate };
+  },
+});

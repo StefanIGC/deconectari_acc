@@ -64,11 +64,17 @@ export const refreshNow = action({
   args: { sessionToken: v.string() },
   handler: async (ctx, args): Promise<RefreshResult> => {
     const session = await requireAdminSession(ctx, args.sessionToken);
-    return refresh(ctx, "manual", session.userId);
+    const result = await refresh(ctx, "manual", session.userId);
+    await ctx.scheduler.runAfter(0, internal.geocoding.backfillMissing, { limit: 8, spacingMs: 1_100 });
+    return result;
   },
 });
 
 export const scheduledRefresh = internalAction({
   args: {},
-  handler: async (ctx): Promise<RefreshResult> => refresh(ctx, "scheduled"),
+  handler: async (ctx): Promise<RefreshResult> => {
+    const result = await refresh(ctx, "scheduled");
+    await ctx.scheduler.runAfter(0, internal.geocoding.backfillMissing, { limit: 4, spacingMs: 15_000 });
+    return result;
+  },
 });
