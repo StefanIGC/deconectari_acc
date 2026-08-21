@@ -1,22 +1,18 @@
 <!doctype html>
-<html lang="en">
+<html lang="ro">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>ACC Disconnections Scraper</title>
-    <link rel="stylesheet" href="./styles.css" />
+    <meta
+      name="description"
+      content="Verifică rapid deconectările și avariile publicate de Apă-Canal Chișinău."
+    />
+    <meta name="theme-color" content="#f6f7f2" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <title>Apă Aproape — Deconectări în Chișinău</title>
   </head>
   <body>
-    <main class="app">
-      <h1>ACC Disconnections</h1>
-      <div class="toolbar">
-        <button id="refreshBtn" type="button">Fetch / Refresh</button>
-      </div>
-      <nav id="tabs" class="tabs" aria-label="Categorii"></nav>
-      <p id="status" class="status" aria-live="polite">Apasă Fetch / Refresh.</p>
-      <section id="results" class="results" aria-live="polite"></section>
-    </main>
-
-    <script type="module" src="./src/game.js"></script>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

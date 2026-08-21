@@ -1,0 +1,40 @@
+# Apă Aproape
+
+Aplicație React + Convex care citește zilnic datele publice despre deconectări și avarii de pe
+[acc.md/disconnections](https://acc.md/disconnections), păstrează un istoric normalizat în Convex și
+permite verificarea unei adrese cu autocomplete și potrivire tolerantă la diacritice.
+
+## Funcționalități
+
+- sistări planificate și curente, avarii de apeduct și canalizare;
+- textul original ACC este păstrat alături de câmpurile normalizate;
+- actualizare automată zilnic la `03:17 UTC` prin Convex cron;
+- actualizare manuală disponibilă doar administratorului;
+- conturi de utilizator cu parole bcrypt și sesiuni de 30 de zile;
+- cont administrator inițial `admin / admin` creat la prima autentificare;
+- interfață responsive și mod demonstrativ când Convex nu este încă configurat.
+
+> `admin / admin` este intenționat doar pentru configurarea inițială. Schimbați parola înainte de a
+> distribui public linkul aplicației.
+
+## Dezvoltare locală
+
+```text
+npm install
+npm run dev
+```
+
+Fără `VITE_CONVEX_URL`, interfața pornește cu date demonstrative. Pentru date reale, creați sau
+conectați proiectul Convex, apoi rulați `npm run convex:dev`.
+
+## Verificare
+
+```text
+npm run check
+```
+
+## Variabile de mediu
+
+Convex CLI creează automat `.env.local` cu `CONVEX_DEPLOYMENT` și `VITE_CONVEX_URL` după conectarea
+proiectului. Nu salvați fișierele `.env*` în Git.
+
