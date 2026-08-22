@@ -505,6 +505,7 @@ function Dashboard({
   const [savingAddress, setSavingAddress] = useState(false);
   const [saveMessage, setSaveMessage] = useState("");
   const [incidentEditor, setIncidentEditor] = useState<{ mode: "create" } | { mode: "edit"; incident: StoredIncident } | null>(null);
+  const [focusedIncident, setFocusedIncident] = useState<{ sourceId: string; request: number } | null>(null);
   const searchRef = useRef<HTMLFormElement>(null);
   const locationRequestRef = useRef(0);
   const autocompleteRequestRef = useRef(0);
@@ -609,6 +610,12 @@ function Dashboard({
   }, [address, committedAddress]);
 
   const scrollToMap = () => requestAnimationFrame(() => document.getElementById("map")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+
+  const showIncidentOnMap = (incident: StoredIncident) => {
+    setMapPickerActive(false);
+    setFocusedIncident((current) => ({ sourceId: incident.sourceId, request: (current?.request ?? 0) + 1 }));
+    scrollToMap();
+  };
 
   const locate = async (value: string) => {
     const requestId = locationRequestRef.current + 1;
@@ -871,6 +878,7 @@ function Dashboard({
             onSave={() => void saveCurrentAddress()}
             onAddComment={onAddComment}
             onRequestLogin={() => setAuthOpen(true)}
+            onShowIncidentOnMap={showIncidentOnMap}
             onClear={() => {
               locationRequestRef.current += 1;
               setCommittedAddress("");
@@ -892,6 +900,7 @@ function Dashboard({
             selectedLocation={selectedLocation}
             radiusMeters={radiusMeters}
             nearbyIds={nearbyIds}
+            focusedIncident={focusedIncident}
             pickMode={mapPickerActive}
             onPickLocation={(latitude, longitude) => void choosePointOnMap(latitude, longitude)}
           />
@@ -955,6 +964,7 @@ function Dashboard({
               session={session}
               onAddComment={onAddComment}
               onRequestLogin={() => setAuthOpen(true)}
+              onShowOnMap={viewMode === "current" ? showIncidentOnMap : undefined}
               onEditIncident={(selected) => setIncidentEditor({ mode: "edit", incident: selected })}
               onDeleteIncident={onRemoveIncident}
               archived={viewMode === "history"}
@@ -1011,6 +1021,7 @@ function AddressResult({
   onSave,
   onAddComment,
   onRequestLogin,
+  onShowIncidentOnMap,
   onClear,
 }: {
   address: string;
@@ -1028,6 +1039,7 @@ function AddressResult({
   onSave: () => void;
   onAddComment: (incidentId: string, body: string) => Promise<void>;
   onRequestLogin: () => void;
+  onShowIncidentOnMap: (incident: StoredIncident) => void;
   onClear: () => void;
 }) {
   const important = matches;
@@ -1062,7 +1074,7 @@ function AddressResult({
         {saveMessage && <small className="save-message">{saveMessage}</small>}
       </div>
       <button className="clear-result" onClick={onClear} type="button" aria-label="Șterge rezultatul"><X size={18} /></button>
-      {!locationLoading && hasRelevant && <div className="match-list">{important.slice(0, 6).map((incident) => <IncidentCard key={incident.sourceId} incident={incident} compact distanceMeters={incident.distanceMeters} comments={commentsBySource.get(incident.sourceId) ?? []} session={session} onAddComment={onAddComment} onRequestLogin={onRequestLogin} />)}</div>}
+      {!locationLoading && hasRelevant && <div className="match-list">{important.slice(0, 6).map((incident) => <IncidentCard key={incident.sourceId} incident={incident} compact distanceMeters={incident.distanceMeters} comments={commentsBySource.get(incident.sourceId) ?? []} session={session} onAddComment={onAddComment} onRequestLogin={onRequestLogin} onShowOnMap={onShowIncidentOnMap} />)}</div>}
     </section>
   );
 }
@@ -1076,6 +1088,7 @@ function IncidentCard({
   session,
   onAddComment,
   onRequestLogin,
+  onShowOnMap,
   onEditIncident,
   onDeleteIncident,
 }: {
@@ -1087,6 +1100,7 @@ function IncidentCard({
   session?: Session | null;
   onAddComment?: (incidentId: string, body: string) => Promise<void>;
   onRequestLogin?: () => void;
+  onShowOnMap?: (incident: StoredIncident) => void;
   onEditIncident?: (incident: StoredIncident) => void;
   onDeleteIncident?: (incidentId: string) => Promise<void>;
 }) {
@@ -1161,6 +1175,11 @@ function IncidentCard({
       {incident.status && <div className="incident-status"><span>Stare</span> {incident.status}</div>}
       {incident.affectedStreets.length > 0 && <p className="affected"><strong>Străzi afectate:</strong> {incident.affectedStreets.slice(0, 4).join(", ")}{incident.affectedStreets.length > 4 ? "…" : ""}</p>}
       <div className="incident-meta"><span><Building2 size={14} /> {incident.sector || "Sector nespecificat"}</span><span><Clock3 size={14} /> {timing}</span></div>
+      {onShowOnMap && (
+        <button className="incident-map-button" type="button" onClick={() => onShowOnMap(incident)}>
+          <MapIcon size={14} /> Vezi pe hartă
+        </button>
+      )}
       {incident.sourceKind === "community" && <div className="community-source"><CircleUserRound size={12} /> Raportată de {incident.submittedByUsername || "un utilizator"}</div>}
       <div className="incident-comments">
         <button type="button" className="comments-toggle" onClick={() => setCommentsOpen((open) => !open)} aria-expanded={commentsOpen}>

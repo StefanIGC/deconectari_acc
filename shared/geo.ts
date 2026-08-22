@@ -13,6 +13,53 @@ export type NearbyIncident = StoredIncident & {
 };
 
 const EARTH_RADIUS_METERS = 6_371_000;
+const LOCATION_CENTROIDS: Array<[string, number, number]> = [
+  ["vadul lui voda", 47.0915, 29.0755],
+  ["ghidighici", 47.0932, 28.7672],
+  ["gratiesti", 47.1002, 28.8172],
+  ["stauceni", 47.0874, 28.8704],
+  ["cheltuitori", 47.0621, 28.9322],
+  ["bubuieci", 46.9939, 28.9512],
+  ["budesti", 47.0632, 29.1082],
+  ["colonita", 47.0348, 28.9584],
+  ["durlesti", 47.0172, 28.7522],
+  ["ialoveni", 46.9431, 28.7778],
+  ["singera", 46.9154, 28.9658],
+  ["tohatin", 47.0452, 28.9701],
+  ["vatra", 47.0741, 28.7355],
+  ["telecentru", 46.9958, 28.8168],
+  ["botanica", 46.9876, 28.8652],
+  ["buiucani", 47.0372, 28.8046],
+  ["centru", 47.0138, 28.8367],
+  ["ciocana", 47.0357, 28.8848],
+  ["riscani", 47.045, 28.8613],
+  ["codru", 46.9758, 28.8197],
+];
+
+function deterministicJitter(seed: string): [number, number] {
+  let hash = 2166136261;
+  for (const character of seed) hash = Math.imul(hash ^ character.charCodeAt(0), 16777619);
+  const latitude = (((hash >>> 8) % 2_001) - 1_000) / 140_000;
+  const longitude = (((hash >>> 19) % 2_001) - 1_000) / 105_000;
+  return [latitude, longitude];
+}
+
+export function approximateLocation(sector: string, seed: string): GeoPoint {
+  const [centroidLatitude, centroidLongitude] = locationCentroid(sector);
+  const [latitudeJitter, longitudeJitter] = deterministicJitter(seed);
+  return {
+    latitude: centroidLatitude + latitudeJitter,
+    longitude: centroidLongitude + longitudeJitter,
+    displayName: sector ? `Poziție aproximativă — ${sector}` : "Poziție aproximativă — Chișinău",
+    quality: "approximate",
+  };
+}
+
+export function locationCentroid(sector: string): [number, number] {
+  const normalized = normalizeText(sector);
+  const centroid = LOCATION_CENTROIDS.find(([name]) => normalized.includes(name));
+  return centroid ? [centroid[1], centroid[2]] : [47.0105, 28.8638];
+}
 
 function radians(value: number): number {
   return (value * Math.PI) / 180;

@@ -3,7 +3,7 @@
 import { v } from "convex/values";
 import { action, internalAction } from "./_generated/server";
 import { internal } from "./_generated/api";
-import type { GeoPoint } from "../shared/geo";
+import { approximateLocation, locationCentroid, type GeoPoint } from "../shared/geo";
 import type { StoredIncident } from "../shared/incident";
 import { estimateNumberedAddress, type NumberedAddressPoint } from "../shared/addressInterpolation";
 import {
@@ -20,29 +20,6 @@ const NOMINATIM_REVERSE_URL = "https://nominatim.openstreetmap.org/reverse";
 const OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses";
 const OPENAI_MODEL = "gpt-5.4-mini";
 const USER_AGENT = "ApaAproape/1.1 (+https://apa-aproape.stefanchiciuc.workers.dev)";
-
-const CENTROIDS: Array<[string, number, number]> = [
-  ["vadul lui voda", 47.0915, 29.0755],
-  ["ghidighici", 47.0932, 28.7672],
-  ["gratiesti", 47.1002, 28.8172],
-  ["stauceni", 47.0874, 28.8704],
-  ["cheltuitori", 47.0621, 28.9322],
-  ["bubuieci", 46.9939, 28.9512],
-  ["budesti", 47.0632, 29.1082],
-  ["colonita", 47.0348, 28.9584],
-  ["durlesti", 47.0172, 28.7522],
-  ["ialoveni", 46.9431, 28.7778],
-  ["singera", 46.9154, 28.9658],
-  ["tohatin", 47.0452, 28.9701],
-  ["vatra", 47.0741, 28.7355],
-  ["telecentru", 46.9958, 28.8168],
-  ["botanica", 46.9876, 28.8652],
-  ["buiucani", 47.0372, 28.8046],
-  ["centru", 47.0138, 28.8367],
-  ["ciocana", 47.0357, 28.8848],
-  ["riscani", 47.045, 28.8613],
-  ["codru", 46.9758, 28.8197],
-];
 
 type NominatimResult = { lat: string; lon: string; display_name: string };
 type BatchResult = { processed: number; exact: number; approximate: number };
@@ -66,26 +43,6 @@ type OpenAiResponse = {
 
 function sleep(delay: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, delay));
-}
-
-function deterministicJitter(seed: string): [number, number] {
-  let hash = 2166136261;
-  for (const character of seed) hash = Math.imul(hash ^ character.charCodeAt(0), 16777619);
-  const latitude = (((hash >>> 8) % 2_001) - 1_000) / 140_000;
-  const longitude = (((hash >>> 19) % 2_001) - 1_000) / 105_000;
-  return [latitude, longitude];
-}
-
-function approximateLocation(sector: string, seed: string): GeoPoint {
-  const normalized = normalizeText(sector);
-  const centroid = CENTROIDS.find(([name]) => normalized.includes(name)) ?? ["chisinau", 47.0105, 28.8638];
-  const [latitudeJitter, longitudeJitter] = deterministicJitter(seed);
-  return {
-    latitude: centroid[1] + latitudeJitter,
-    longitude: centroid[2] + longitudeJitter,
-    displayName: sector ? `Poziție aproximativă — ${sector}` : "Poziție aproximativă — Chișinău",
-    quality: "approximate",
-  };
 }
 
 function cleanLocality(sector: string): string {
@@ -315,14 +272,14 @@ async function overpassAddress(street: string, house: string, locality: string):
     );
   if (candidates.length === 0) return null;
   const normalizedLocality = normalizeText(locality);
-  const centroid = CENTROIDS.find(([name]) => normalizedLocality.includes(name)) ?? ["chisinau", 47.0105, 28.8638];
+  const centroid = locationCentroid(normalizedLocality);
   candidates.sort((left, right) => {
-    const leftDistance = (left.latitude! - centroid[1]) ** 2 + (left.longitude! - centroid[2]) ** 2;
-    const rightDistance = (right.latitude! - centroid[1]) ** 2 + (right.longitude! - centroid[2]) ** 2;
+    const leftDistance = (left.latitude! - centroid[0]) ** 2 + (left.longitude! - centroid[1]) ** 2;
+    const rightDistance = (right.latitude! - centroid[0]) ** 2 + (right.longitude! - centroid[1]) ** 2;
     return leftDistance - rightDistance;
   });
   const best = candidates[0];
-  const bestDistance = (best.latitude! - centroid[1]) ** 2 + (best.longitude! - centroid[2]) ** 2;
+  const bestDistance = (best.latitude! - centroid[0]) ** 2 + (best.longitude! - centroid[1]) ** 2;
   if (normalizedLocality !== "chisinau" && bestDistance > 0.05 ** 2) return null;
   return {
     latitude: best.latitude!,
@@ -337,9 +294,9 @@ async function overpassStreetEstimate(street: string, house: string, locality: s
   const token = tokens[tokens.length - 1];
   if (!canonicalHouse(house) || !token) return null;
   const normalizedLocality = normalizeText(locality);
-  const centroid = CENTROIDS.find(([name]) => normalizedLocality.includes(name)) ?? ["chisinau", 47.0105, 28.8638];
+  const centroid = locationCentroid(normalizedLocality);
   const span = normalizedLocality === "chisinau" ? 0.075 : 0.045;
-  const bbox = [centroid[1] - span, centroid[2] - span, centroid[1] + span, centroid[2] + span].join(",");
+  const bbox = [centroid[0] - span, centroid[1] - span, centroid[0] + span, centroid[1] + span].join(",");
   const query = `[out:json][timeout:25];nwr["addr:housenumber"]["addr:street"~${JSON.stringify(overpassTokenPattern(token))},i](${bbox});out center tags;`;
   const result = await overpassJson<{
     elements?: Array<{
@@ -376,7 +333,7 @@ async function overpassStreetEstimate(street: string, house: string, locality: s
     latitude: candidate.latitude!,
     longitude: candidate.longitude!,
     house: candidate.house,
-    localityDistance: (candidate.latitude! - centroid[1]) ** 2 + (candidate.longitude! - centroid[2]) ** 2,
+    localityDistance: (candidate.latitude! - centroid[0]) ** 2 + (candidate.longitude! - centroid[1]) ** 2,
   }));
   const estimate = estimateNumberedAddress(house, points);
   if (!estimate) return null;

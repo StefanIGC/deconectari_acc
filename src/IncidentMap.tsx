@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import L from "leaflet";
 import { Crosshair, MapPinned } from "lucide-react";
-import type { GeoPoint } from "../shared/geo";
+import { approximateLocation, type GeoPoint } from "../shared/geo";
 import { CATEGORY_LABELS, type IncidentCategory, type StoredIncident } from "../shared/incident";
 import { normalizeText } from "../shared/text";
 
@@ -62,6 +62,7 @@ export function IncidentMap({
   selectedLocation,
   radiusMeters,
   nearbyIds,
+  focusedIncident,
   pickMode = false,
   onPickLocation,
 }: {
@@ -69,6 +70,7 @@ export function IncidentMap({
   selectedLocation: GeoPoint | null;
   radiusMeters: number;
   nearbyIds: Set<string>;
+  focusedIncident?: { sourceId: string; request: number } | null;
   pickMode?: boolean;
   onPickLocation?: (latitude: number, longitude: number) => void;
 }) {
@@ -87,19 +89,23 @@ export function IncidentMap({
   const approximateGroups = useMemo(() => {
     const groups = new Map<string, { sector: string; latitude: number; longitude: number; incidents: StoredIncident[] }>();
     for (const incident of incidents) {
-      if (incident.geocodeQuality !== "approximate" || incident.latitude === undefined || incident.longitude === undefined) continue;
+      const hasCoordinates = incident.latitude !== undefined && incident.longitude !== undefined;
+      if (incident.geocodeQuality !== "approximate" && hasCoordinates) continue;
+      const fallback = hasCoordinates
+        ? { latitude: incident.latitude!, longitude: incident.longitude! }
+        : approximateLocation(incident.sector, incident.sourceId);
       const key = normalizeText(incident.sector || incident.geocodeDisplayName || "Chișinău");
       const existing = groups.get(key);
       if (existing) {
         const count = existing.incidents.length;
-        existing.latitude = (existing.latitude * count + incident.latitude) / (count + 1);
-        existing.longitude = (existing.longitude * count + incident.longitude) / (count + 1);
+        existing.latitude = (existing.latitude * count + fallback.latitude) / (count + 1);
+        existing.longitude = (existing.longitude * count + fallback.longitude) / (count + 1);
         existing.incidents.push(incident);
       } else {
         groups.set(key, {
           sector: incident.sector || "Chișinău",
-          latitude: incident.latitude,
-          longitude: incident.longitude,
+          latitude: fallback.latitude,
+          longitude: fallback.longitude,
           incidents: [incident],
         });
       }
@@ -152,12 +158,15 @@ export function IncidentMap({
     if (!map || !layer) return;
     layer.clearLayers();
     const bounds: L.LatLngExpression[] = [];
+    let focusedMarker: L.CircleMarker | null = null;
+    let focusedPoint: L.LatLngExpression | null = null;
+    let focusedIsApproximate = false;
 
     for (const incident of exact) {
       const point: L.LatLngExpression = [incident.latitude!, incident.longitude!];
       bounds.push(point);
       const nearby = nearbyIds.has(incident.sourceId);
-      L.circleMarker(point, {
+      const marker = L.circleMarker(point, {
         radius: nearby ? 10 : 7,
         color: nearby ? "#0c4d52" : "#ffffff",
         weight: nearby ? 3 : 2,
@@ -168,12 +177,16 @@ export function IncidentMap({
         .bindPopup(popup(incident), { maxWidth: 310 })
         .bindTooltip(incident.address || CATEGORY_LABELS[incident.category], { direction: "top", offset: [0, -7] })
         .addTo(layer);
+      if (focusedIncident?.sourceId === incident.sourceId) {
+        focusedMarker = marker;
+        focusedPoint = point;
+      }
     }
 
     for (const group of approximateGroups) {
       const point: L.LatLngExpression = [group.latitude, group.longitude];
       bounds.push(point);
-      L.circleMarker(point, {
+      const marker = L.circleMarker(point, {
         radius: Math.min(18, 9 + Math.sqrt(group.incidents.length) * 2),
         color: "#ffffff",
         weight: 3,
@@ -184,6 +197,11 @@ export function IncidentMap({
         .bindPopup(approximatePopup(group.sector, group.incidents), { maxWidth: 330 })
         .bindTooltip(`${group.incidents.length} cazuri — ${group.sector || "zonă aproximativă"}`, { direction: "top" })
         .addTo(layer);
+      if (group.incidents.some((incident) => incident.sourceId === focusedIncident?.sourceId)) {
+        focusedMarker = marker;
+        focusedPoint = point;
+        focusedIsApproximate = true;
+      }
     }
 
     if (selectedLocation) {
@@ -204,14 +222,19 @@ export function IncidentMap({
       })
         .bindTooltip("Adresa selectată", { permanent: false, direction: "top" })
         .addTo(layer);
-      map.fitBounds(L.latLng(selectedLocation.latitude, selectedLocation.longitude).toBounds(radiusMeters * 2), {
+      if (!focusedMarker) map.fitBounds(L.latLng(selectedLocation.latitude, selectedLocation.longitude).toBounds(radiusMeters * 2), {
         padding: [36, 36],
         maxZoom: 15,
       });
-    } else if (bounds.length > 0) {
+    } else if (!focusedMarker && bounds.length > 0) {
       map.fitBounds(L.latLngBounds(bounds), { padding: [28, 28], maxZoom: 13 });
     }
-  }, [approximateGroups, exact, nearbyIds, radiusMeters, selectedLocation]);
+
+    if (focusedMarker && focusedPoint) {
+      map.flyTo(focusedPoint, focusedIsApproximate ? 14 : 17, { animate: true, duration: 0.7 });
+      focusedMarker.openPopup();
+    }
+  }, [approximateGroups, exact, focusedIncident, nearbyIds, radiusMeters, selectedLocation]);
 
   return (
     <div className="map-frame">

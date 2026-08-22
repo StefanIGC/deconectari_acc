@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { distanceMeters, incidentsWithinRadius, nearbyAddressSuggestions } from "../shared/geo";
+import { approximateLocation, distanceMeters, incidentsWithinRadius, nearbyAddressSuggestions } from "../shared/geo";
 import type { StoredIncident } from "../shared/incident";
 
 const baseIncident: StoredIncident = {
@@ -30,6 +30,14 @@ const baseIncident: StoredIncident = {
 };
 
 describe("geographic matching", () => {
+  it("places an unresolved incident near its declared locality", () => {
+    const point = approximateLocation("Budeşti (Ciocana)", "incident-1");
+    expect(point.quality).toBe("approximate");
+    expect(point.displayName).toContain("Budeşti");
+    expect(point.latitude).toBeGreaterThan(47.04);
+    expect(point.longitude).toBeGreaterThan(29.08);
+  });
+
   it("calculates plausible distances inside Chisinau", () => {
     const distance = distanceMeters(
       { latitude: 47.0245, longitude: 28.8323 },
