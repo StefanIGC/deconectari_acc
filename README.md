@@ -16,7 +16,7 @@ permite localizarea directă a unei adrese pe hartă și verificarea geografică
 - după verificarea unei adrese, aplicația deschide automat zona relevantă a hărții;
 - sugestiile de adrese provin numai din sistările aflate efectiv în raza selectată, ordonate după distanță;
 - coordonatele aproximative sunt grupate pe sector și excluse din calculul razei;
-- adresele ACC abreviate sau scrise cu variante vechi de diacritice sunt normalizate, iar intersecțiile sunt calculate din geometria străzilor OpenStreetMap;
+- fiecare adresă ACC nouă sau relocalizată este normalizată cu OpenAI, apoi coordonatele sunt validate prin Nominatim/Overpass și geometria OpenStreetMap;
 - utilizatorii autentificați pot salva până la 10 adrese și le pot replasa instant pe hartă;
 - comentarii publice pe fiecare caz, cu scriere disponibilă doar utilizatorilor autentificați;
 - utilizatorii autentificați pot raporta sistări comunitare, afișate public ca `Neverificate`;
@@ -55,3 +55,6 @@ npm run check
 
 Convex CLI creează automat `.env.local` cu `CONVEX_DEPLOYMENT` și `VITE_CONVEX_URL` după conectarea
 proiectului. Nu salvați fișierele `.env*` în Git.
+
+În deployment-ul Convex trebuie configurată variabila secretă `OPENAI_API_KEY`. Cheia este folosită
+numai în acțiunile server-side pentru normalizarea adreselor și nu este trimisă către browser.

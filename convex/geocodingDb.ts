@@ -62,6 +62,12 @@ export const listMissingIncidents = internalQuery({
           incident.longitude === undefined ||
           (args.includeApproximate === true && incident.geocodeQuality === "approximate"),
       )
+      .sort((left, right) => {
+        const leftMissing = left.latitude === undefined || left.longitude === undefined;
+        const rightMissing = right.latitude === undefined || right.longitude === undefined;
+        if (leftMissing !== rightMissing) return leftMissing ? -1 : 1;
+        return right.lastSeenAt - left.lastSeenAt;
+      })
       .slice(0, Math.max(0, Math.floor(args.limit)));
   },
 });
