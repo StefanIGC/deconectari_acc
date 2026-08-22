@@ -47,4 +47,13 @@ describe("geographic matching", () => {
     );
     expect(matches.map((incident) => incident.sourceId)).toEqual(["geo-1"]);
   });
+
+  it("never treats approximate sector coordinates as a nearby address", () => {
+    const matches = incidentsWithinRadius(
+      [{ ...baseIncident, geocodeQuality: "approximate" }],
+      { latitude: 47.0245, longitude: 28.8323 },
+      1_000,
+    );
+    expect(matches).toEqual([]);
+  });
 });

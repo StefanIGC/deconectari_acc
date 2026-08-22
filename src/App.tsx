@@ -3,6 +3,8 @@ import { useAction, useQuery } from "convex/react";
 import {
   AlertTriangle,
   ArrowRight,
+  BookmarkCheck,
+  BookmarkPlus,
   Building2,
   CalendarClock,
   Check,
@@ -17,9 +19,11 @@ import {
   LogOut,
   Map as MapIcon,
   MapPin,
+  MessageCircle,
   Radar,
   RefreshCw,
   Search,
+  Send,
   ShieldCheck,
   Sparkles,
   UserPlus,
@@ -27,6 +31,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../convex/_generated/api";
+import type { IncidentComment, SavedAddress } from "../shared/community";
 import { formatDistance, incidentsWithinRadius, type GeoPoint, type NearbyIncident } from "../shared/geo";
 import { CATEGORY_LABELS, INCIDENT_CATEGORIES, type IncidentCategory, type StoredIncident } from "../shared/incident";
 import { buildAddressSuggestions, matchIncidents, type IncidentMatch } from "../shared/matching";
@@ -126,7 +131,13 @@ function ConnectedApp() {
   const meAction = useAction(api.auth.me);
   const refreshAction = useAction(api.scrape.refreshNow);
   const locateAction = useAction(api.geocoding.locateAddress);
+  const comments = (useQuery(api.comments.listForActiveIncidents, {}) ?? []) as IncidentComment[];
+  const addCommentAction = useAction(api.community.addComment);
+  const listSavedAddressesAction = useAction(api.userData.listSavedAddresses);
+  const saveAddressAction = useAction(api.userData.saveAddress);
+  const removeAddressAction = useAction(api.userData.removeAddress);
   const [session, setSession] = useState<Session | null>(() => readSession());
+  const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>([]);
 
   useEffect(() => {
     if (!session?.token) return;
@@ -137,6 +148,16 @@ function ConnectedApp() {
       }
     });
   }, []); // Validate only the restored session.
+
+  useEffect(() => {
+    if (!session?.token) {
+      setSavedAddresses([]);
+      return;
+    }
+    void listSavedAddressesAction({ token: session.token })
+      .then((addresses) => setSavedAddresses(addresses as SavedAddress[]))
+      .catch(() => setSavedAddresses([]));
+  }, [session?.token]);
 
   const authenticate = async (mode: AuthMode, username: string, password: string) => {
     const result = (await (mode === "login" ? loginAction : registerAction)({ username, password })) as Session;
@@ -178,6 +199,30 @@ function ConnectedApp() {
     };
   };
 
+  const saveAddress = async (address: string, location: GeoPoint) => {
+    if (!session) throw new Error("Autentifică-te pentru a salva adresa.");
+    const addresses = await saveAddressAction({
+      token: session.token,
+      label: address,
+      address,
+      displayName: location.displayName,
+      latitude: location.latitude,
+      longitude: location.longitude,
+    });
+    setSavedAddresses(addresses as SavedAddress[]);
+  };
+
+  const removeAddress = async (addressId: string) => {
+    if (!session) return;
+    const addresses = await removeAddressAction({ token: session.token, addressId: addressId as any });
+    setSavedAddresses(addresses as SavedAddress[]);
+  };
+
+  const addComment = async (incidentId: string, body: string) => {
+    if (!session) throw new Error("Autentifică-te pentru a comenta.");
+    await addCommentAction({ token: session.token, incidentId: incidentId as any, body });
+  };
+
   return (
     <Dashboard
       incidents={incidents}
@@ -188,6 +233,11 @@ function ConnectedApp() {
       onLogout={logout}
       onRefresh={refresh}
       onLocateAddress={locateAddress}
+      comments={comments}
+      savedAddresses={savedAddresses}
+      onSaveAddress={saveAddress}
+      onRemoveAddress={removeAddress}
+      onAddComment={addComment}
     />
   );
 }
@@ -195,6 +245,8 @@ function ConnectedApp() {
 function DemoApp() {
   const [session, setSession] = useState<Session | null>(() => readSession());
   const [lastRefresh, setLastRefresh] = useState(Date.now() - 18 * 60_000);
+  const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>([]);
+  const [comments, setComments] = useState<IncidentComment[]>([]);
   const summary = { ...buildSummary(mockIncidents), latestRun: { ...buildSummary(mockIncidents).latestRun!, completedAt: lastRefresh } };
 
   const authenticate = async (mode: AuthMode, username: string, password: string) => {
@@ -237,6 +289,30 @@ function DemoApp() {
     };
   };
 
+  const saveAddress = async (address: string, location: GeoPoint) => {
+    if (!session) throw new Error("Autentifică-te pentru a salva adresa.");
+    setSavedAddresses((current) => {
+      const filtered = current.filter((saved) => normalizeText(saved.address) !== normalizeText(address));
+      return [{ _id: `saved-${Date.now()}`, label: address, address, displayName: location.displayName, latitude: location.latitude, longitude: location.longitude, createdAt: Date.now() }, ...filtered];
+    });
+  };
+
+  const removeAddress = async (addressId: string) => setSavedAddresses((current) => current.filter((saved) => saved._id !== addressId));
+
+  const addComment = async (incidentId: string, body: string) => {
+    if (!session) throw new Error("Autentifică-te pentru a comenta.");
+    const incident = mockIncidents.find((item) => (item._id || item.sourceId) === incidentId);
+    setComments((current) => [{
+      _id: `comment-${Date.now()}`,
+      incidentId,
+      sourceId: incident?.sourceId || incidentId,
+      username: session.username,
+      role: session.role,
+      body,
+      createdAt: Date.now(),
+    }, ...current]);
+  };
+
   return (
     <Dashboard
       incidents={mockIncidents}
@@ -247,6 +323,11 @@ function DemoApp() {
       onLogout={logout}
       onRefresh={refresh}
       onLocateAddress={locateAddress}
+      comments={comments}
+      savedAddresses={savedAddresses}
+      onSaveAddress={saveAddress}
+      onRemoveAddress={removeAddress}
+      onAddComment={addComment}
     />
   );
 }
@@ -260,6 +341,11 @@ function Dashboard({
   onLogout,
   onRefresh,
   onLocateAddress,
+  comments,
+  savedAddresses,
+  onSaveAddress,
+  onRemoveAddress,
+  onAddComment,
 }: {
   incidents: StoredIncident[];
   summary: Summary;
@@ -269,6 +355,11 @@ function Dashboard({
   onLogout: () => Promise<void>;
   onRefresh: () => Promise<unknown>;
   onLocateAddress: LocationResolver;
+  comments: IncidentComment[];
+  savedAddresses: SavedAddress[];
+  onSaveAddress: (address: string, location: GeoPoint) => Promise<void>;
+  onRemoveAddress: (addressId: string) => Promise<void>;
+  onAddComment: (incidentId: string, body: string) => Promise<void>;
 }) {
   const [address, setAddress] = useState("");
   const [committedAddress, setCommittedAddress] = useState("");
@@ -283,7 +374,10 @@ function Dashboard({
   const [locationLoading, setLocationLoading] = useState(false);
   const [locationError, setLocationError] = useState("");
   const [radiusMeters, setRadiusMeters] = useState(1_000);
+  const [savingAddress, setSavingAddress] = useState(false);
+  const [saveMessage, setSaveMessage] = useState("");
   const searchRef = useRef<HTMLFormElement>(null);
+  const locationRequestRef = useRef(0);
 
   const suggestions = useMemo(() => buildAddressSuggestions(incidents, address), [incidents, address]);
   const fuzzyMatches = useMemo(() => matchIncidents(incidents, committedAddress), [incidents, committedAddress]);
@@ -292,6 +386,15 @@ function Dashboard({
     [incidents, radiusMeters, selectedLocation],
   );
   const nearbyIds = useMemo(() => new Set(geographicMatches.map((incident) => incident.sourceId)), [geographicMatches]);
+  const commentsBySource = useMemo(() => {
+    const grouped = new Map<string, IncidentComment[]>();
+    for (const comment of comments) grouped.set(comment.sourceId, [...(grouped.get(comment.sourceId) ?? []), comment]);
+    return grouped;
+  }, [comments]);
+  const selectedAddressSaved = useMemo(
+    () => savedAddresses.some((saved) => normalizeText(saved.address) === normalizeText(committedAddress)),
+    [committedAddress, savedAddresses],
+  );
   const sectors = useMemo(
     () => [...new Set(incidents.map((incident) => incident.sector).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ro")),
     [incidents],
@@ -315,17 +418,21 @@ function Dashboard({
   }, []);
 
   const locate = async (value: string) => {
+    const requestId = locationRequestRef.current + 1;
+    locationRequestRef.current = requestId;
     setSelectedLocation(null);
     setLocationError("");
     setLocationLoading(true);
     try {
       const location = await onLocateAddress(value);
+      if (requestId !== locationRequestRef.current) return;
       if (!location) setLocationError("Adresa nu a putut fi localizată pe hartă. Afișăm potrivirile după denumire.");
       setSelectedLocation(location);
     } catch (error) {
+      if (requestId !== locationRequestRef.current) return;
       setLocationError(error instanceof Error ? error.message : "Adresa nu a putut fi localizată.");
     } finally {
-      setLocationLoading(false);
+      if (requestId === locationRequestRef.current) setLocationLoading(false);
     }
   };
 
@@ -333,7 +440,25 @@ function Dashboard({
     setAddress(value);
     setCommittedAddress(value);
     setSuggestionsOpen(false);
+    setSaveMessage("");
     void locate(value);
+    requestAnimationFrame(() => document.getElementById("address-result")?.scrollIntoView({ behavior: "smooth", block: "center" }));
+  };
+
+  const chooseSavedAddress = (saved: SavedAddress) => {
+    locationRequestRef.current += 1;
+    setAddress(saved.address);
+    setCommittedAddress(saved.address);
+    setSuggestionsOpen(false);
+    setLocationError("");
+    setLocationLoading(false);
+    setSaveMessage("");
+    setSelectedLocation({
+      latitude: saved.latitude,
+      longitude: saved.longitude,
+      displayName: saved.displayName,
+      quality: "exact",
+    });
     requestAnimationFrame(() => document.getElementById("address-result")?.scrollIntoView({ behavior: "smooth", block: "center" }));
   };
 
@@ -354,6 +479,20 @@ function Dashboard({
       setRefreshMessage(error instanceof Error ? error.message : "Actualizarea a eșuat.");
     } finally {
       setRefreshing(false);
+    }
+  };
+
+  const saveCurrentAddress = async () => {
+    if (!selectedLocation || selectedLocation.quality !== "exact") return;
+    setSavingAddress(true);
+    setSaveMessage("");
+    try {
+      await onSaveAddress(committedAddress, selectedLocation);
+      setSaveMessage("Adresa a fost salvată în contul tău.");
+    } catch (error) {
+      setSaveMessage(error instanceof Error ? error.message : "Adresa nu a putut fi salvată.");
+    } finally {
+      setSavingAddress(false);
     }
   };
 
@@ -412,7 +551,20 @@ function Dashboard({
                 </div>
               )}
             </form>
-            <div className="search-hint"><ShieldCheck size={15} /> Adresa este folosită doar pentru localizare și nu este salvată de aplicație.</div>
+            <div className="search-hint"><ShieldCheck size={15} /> Adresa este folosită pentru localizare și se salvează numai dacă alegi explicit acest lucru.</div>
+            {session && savedAddresses.length > 0 && (
+              <div className="saved-addresses">
+                <span><BookmarkCheck size={14} /> Adresele mele</span>
+                <div>
+                  {savedAddresses.map((saved) => (
+                    <div className="saved-address-chip" key={saved._id}>
+                      <button type="button" onClick={() => chooseSavedAddress(saved)}><MapPin size={13} /> {saved.label}</button>
+                      <button type="button" onClick={() => void onRemoveAddress(saved._id)} aria-label={`Șterge ${saved.label}`}><X size={12} /></button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
           <div className="hero-visual" aria-hidden="true">
             <div className="city-card">
@@ -436,7 +588,17 @@ function Dashboard({
             locationResolved={Boolean(selectedLocation)}
             locationLoading={locationLoading}
             locationError={locationError}
+            session={session}
+            location={selectedLocation}
+            isSaved={selectedAddressSaved}
+            saving={savingAddress}
+            saveMessage={saveMessage}
+            commentsBySource={commentsBySource}
+            onSave={() => void saveCurrentAddress()}
+            onAddComment={onAddComment}
+            onRequestLogin={() => setAuthOpen(true)}
             onClear={() => {
+              locationRequestRef.current += 1;
               setCommittedAddress("");
               setAddress("");
               setSelectedLocation(null);
@@ -451,7 +613,7 @@ function Dashboard({
             <label className="radius-filter"><Radar size={16} /><span>Rază</span><select value={radiusMeters} onChange={(event) => setRadiusMeters(Number(event.target.value))}><option value={500}>500 m</option><option value={1000}>1 km</option><option value={2000}>2 km</option><option value={5000}>5 km</option></select><ChevronDown size={15} /></label>
           </div>
           <IncidentMap incidents={incidents} selectedLocation={selectedLocation} radiusMeters={radiusMeters} nearbyIds={nearbyIds} />
-          <p className="map-note"><MapIcon size={15} /> Marcajele punctate indică o poziție aproximativă de sector; marcajele pline au fost localizate după adresă.</p>
+          <p className="map-note"><MapIcon size={15} /> Grupurile gri indică zone fără coordonate precise și nu sunt incluse în calculul razei. Marcajele colorate sunt localizate după adresă.</p>
         </section>
 
         <section className="metrics" aria-label="Rezumat date">
@@ -489,7 +651,7 @@ function Dashboard({
             ))}
           </div>
           {filtered.length > 0 ? (
-            <div className="incident-grid">{filtered.map((incident) => <IncidentCard key={incident.sourceId} incident={incident} />)}</div>
+            <div className="incident-grid">{filtered.map((incident) => <IncidentCard key={incident.sourceId} incident={incident} comments={commentsBySource.get(incident.sourceId) ?? []} session={session} onAddComment={onAddComment} onRequestLogin={() => setAuthOpen(true)} />)}</div>
           ) : (
             <div className="empty-state"><Search size={28} /><h3>Nu sunt cazuri în această selecție</h3><p>Schimbă categoria sau sectorul pentru a vedea alte înregistrări.</p></div>
           )}
@@ -522,6 +684,15 @@ function AddressResult({
   locationResolved,
   locationLoading,
   locationError,
+  session,
+  location,
+  isSaved,
+  saving,
+  saveMessage,
+  commentsBySource,
+  onSave,
+  onAddComment,
+  onRequestLogin,
   onClear,
 }: {
   address: string;
@@ -530,6 +701,15 @@ function AddressResult({
   locationResolved: boolean;
   locationLoading: boolean;
   locationError: string;
+  session: Session | null;
+  location: GeoPoint | null;
+  isSaved: boolean;
+  saving: boolean;
+  saveMessage: string;
+  commentsBySource: Map<string, IncidentComment[]>;
+  onSave: () => void;
+  onAddComment: (incidentId: string, body: string) => Promise<void>;
+  onRequestLogin: () => void;
   onClear: () => void;
 }) {
   const important = matches.filter(
@@ -549,16 +729,67 @@ function AddressResult({
           <p>Nu am găsit o deconectare activă {locationResolved ? `în raza de ${formatDistance(radiusMeters)}` : "asociată direct acestei adrese"}.</p>
         )}
         {locationError && <small className="location-error">{locationError}</small>}
+        {!locationLoading && location?.quality === "exact" && (
+          session ? (
+            <button className={`save-address-button ${isSaved ? "saved" : ""}`} type="button" onClick={onSave} disabled={saving || isSaved}>
+              {isSaved ? <BookmarkCheck size={15} /> : <BookmarkPlus size={15} />}
+              {isSaved ? "Adresă salvată" : saving ? "Se salvează…" : "Salvează adresa"}
+            </button>
+          ) : (
+            <button className="save-address-button secondary" type="button" onClick={onRequestLogin}><BookmarkPlus size={15} /> Autentifică-te pentru a salva</button>
+          )
+        )}
+        {!locationLoading && location?.quality === "approximate" && <small className="location-error">Poziția este aproximativă și nu poate fi salvată automat.</small>}
+        {saveMessage && <small className="save-message">{saveMessage}</small>}
       </div>
       <button className="clear-result" onClick={onClear} type="button" aria-label="Șterge rezultatul"><X size={18} /></button>
-      {!locationLoading && hasRelevant && <div className="match-list">{important.slice(0, 6).map((incident) => <IncidentCard key={incident.sourceId} incident={incident} compact matchLevel={"matchLevel" in incident ? incident.matchLevel : undefined} distanceMeters={"distanceMeters" in incident ? incident.distanceMeters : undefined} />)}</div>}
+      {!locationLoading && hasRelevant && <div className="match-list">{important.slice(0, 6).map((incident) => <IncidentCard key={incident.sourceId} incident={incident} compact matchLevel={"matchLevel" in incident ? incident.matchLevel : undefined} distanceMeters={"distanceMeters" in incident ? incident.distanceMeters : undefined} comments={commentsBySource.get(incident.sourceId) ?? []} session={session} onAddComment={onAddComment} onRequestLogin={onRequestLogin} />)}</div>}
     </section>
   );
 }
 
-function IncidentCard({ incident, compact = false, matchLevel, distanceMeters: distance }: { incident: StoredIncident; compact?: boolean; matchLevel?: IncidentMatch["matchLevel"]; distanceMeters?: number }) {
+function IncidentCard({
+  incident,
+  compact = false,
+  matchLevel,
+  distanceMeters: distance,
+  comments = [],
+  session,
+  onAddComment,
+  onRequestLogin,
+}: {
+  incident: StoredIncident;
+  compact?: boolean;
+  matchLevel?: IncidentMatch["matchLevel"];
+  distanceMeters?: number;
+  comments?: IncidentComment[];
+  session?: Session | null;
+  onAddComment?: (incidentId: string, body: string) => Promise<void>;
+  onRequestLogin?: () => void;
+}) {
   const Icon = incidentIcon(incident.category);
   const timing = incident.reconnectAt || incident.disconnectedAt || incident.detectedAt || incident.publishedAt;
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  const [commentBody, setCommentBody] = useState("");
+  const [commentBusy, setCommentBusy] = useState(false);
+  const [commentError, setCommentError] = useState("");
+
+  const submitComment = async (event: FormEvent) => {
+    event.preventDefault();
+    const body = commentBody.trim();
+    if (!body || !onAddComment) return;
+    setCommentBusy(true);
+    setCommentError("");
+    try {
+      await onAddComment(incident._id || incident.sourceId, body);
+      setCommentBody("");
+    } catch (error) {
+      setCommentError(error instanceof Error ? error.message : "Comentariul nu a putut fi trimis.");
+    } finally {
+      setCommentBusy(false);
+    }
+  };
+
   return (
     <article id={`incident-${incident.sourceId}`} className={`incident-card tone-${categoryTone(incident.category)} ${compact ? "compact" : ""}`}>
       <div className="incident-top"><span className="category-icon"><Icon size={18} /></span><span className="category-name">{CATEGORY_LABELS[incident.category]}</span>{distance !== undefined && <span className="distance-badge">{formatDistance(distance)}</span>}{matchLevel && <span className="match-badge">{matchLevel === "exact" ? "Adresă" : matchLevel === "street" ? "Stradă" : "Sector"}</span>}{incident.ticketNumber && <span className="ticket">#{incident.ticketNumber}</span>}</div>
@@ -566,6 +797,30 @@ function IncidentCard({ incident, compact = false, matchLevel, distanceMeters: d
       <p className="reason">{incident.reason || incident.rawText || "Detalii indisponibile"}</p>
       {incident.affectedStreets.length > 0 && <p className="affected"><strong>Străzi afectate:</strong> {incident.affectedStreets.slice(0, 4).join(", ")}{incident.affectedStreets.length > 4 ? "…" : ""}</p>}
       <div className="incident-meta"><span><Building2 size={14} /> {incident.sector || "Sector nespecificat"}</span><span><Clock3 size={14} /> {timing || "Ora nu este indicată"}</span></div>
+      <div className="incident-comments">
+        <button type="button" className="comments-toggle" onClick={() => setCommentsOpen((open) => !open)} aria-expanded={commentsOpen}>
+          <MessageCircle size={14} /> Comentarii <span>{comments.length}</span>
+        </button>
+        {commentsOpen && (
+          <div className="comments-panel">
+            {comments.length > 0 ? comments.map((comment) => (
+              <article className="comment" key={comment._id}>
+                <div><strong>{comment.username}</strong>{comment.role === "admin" && <span>admin</span>}<time>{formatDate(comment.createdAt)}</time></div>
+                <p>{comment.body}</p>
+              </article>
+            )) : <p className="no-comments">Nu există comentarii încă.</p>}
+            {session ? (
+              <form onSubmit={submitComment}>
+                <textarea value={commentBody} onChange={(event) => setCommentBody(event.target.value)} placeholder="Scrie un comentariu util…" maxLength={500} required />
+                {commentError && <small>{commentError}</small>}
+                <button type="submit" disabled={commentBusy || commentBody.trim().length < 2}><Send size={13} /> {commentBusy ? "Se trimite…" : "Trimite"}</button>
+              </form>
+            ) : (
+              <button className="comment-login" type="button" onClick={onRequestLogin}><LogIn size={13} /> Autentifică-te pentru a comenta</button>
+            )}
+          </div>
+        )}
+      </div>
     </article>
   );
 }

@@ -52,5 +52,31 @@ describe("parseAccDisconnections", () => {
     });
     expect(first.map((record) => record.sourceId)).toEqual(second.map((record) => record.sourceId));
   });
-});
 
+  it("preserves locality qualifiers while unwrapping sector-only parentheses", () => {
+    const qualified = parseAccDisconnections(fixture.replace(">Centru<", ">Bubuieci (Ciocana)<"));
+    const wrapped = parseAccDisconnections(fixture.replace(">Botanica<", ">(Botanica)<"));
+
+    expect(qualified.find((record) => record.ticketNumber === "28097")?.sector).toBe("Bubuieci (Ciocana)");
+    expect(wrapped.find((record) => record.ticketNumber === "6005")?.sector).toBe("Botanica");
+  });
+
+  it("keeps table incident IDs stable when mutable details change", () => {
+    const original = parseAccDisconnections(fixture).find((record) => record.ticketNumber === "28097");
+    const updated = parseAccDisconnections(fixture.replace("Scurgere de sub asfalt", "Lucrări în desfășurare")).find(
+      (record) => record.ticketNumber === "28097",
+    );
+
+    expect(original?.sourceId).toBe(updated?.sourceId);
+    expect(original?.reason).not.toBe(updated?.reason);
+  });
+
+  it("does not merge the same ticket number reported at different addresses", () => {
+    const duplicateRow = '<tr><td>În lucru</td><td>28097</td><td>str. Test</td><td>10</td><td>Altă avarie</td><td>21.08.2026</td><td></td><td></td><td></td><td></td><td></td></tr>';
+    const withDuplicate = fixture.replace("</tbody></table>\n</section>\n<section id=\"descriptionDisconnection\" data-id=\"4\">", `${duplicateRow}</tbody></table>\n</section>\n<section id=\"descriptionDisconnection\" data-id=\"4\">`);
+    const records = parseAccDisconnections(withDuplicate).filter((record) => record.ticketNumber === "28097");
+
+    expect(records).toHaveLength(2);
+    expect(new Set(records.map((record) => record.sourceId)).size).toBe(2);
+  });
+});

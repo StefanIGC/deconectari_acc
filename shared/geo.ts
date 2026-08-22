@@ -34,7 +34,12 @@ export function incidentsWithinRadius(
   radiusMeters: number,
 ): NearbyIncident[] {
   return incidents
-    .filter((incident) => incident.latitude !== undefined && incident.longitude !== undefined)
+    .filter(
+      (incident) =>
+        incident.latitude !== undefined &&
+        incident.longitude !== undefined &&
+        incident.geocodeQuality !== "approximate",
+    )
     .map((incident) => ({
       ...incident,
       distanceMeters: distanceMeters(point, {

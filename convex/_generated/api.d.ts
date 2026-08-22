@@ -10,12 +10,16 @@
 
 import type * as auth from "../auth.js";
 import type * as authDb from "../authDb.js";
+import type * as comments from "../comments.js";
+import type * as community from "../community.js";
 import type * as crons from "../crons.js";
 import type * as geocoding from "../geocoding.js";
 import type * as geocodingDb from "../geocodingDb.js";
 import type * as incidents from "../incidents.js";
 import type * as lib_session from "../lib/session.js";
 import type * as scrape from "../scrape.js";
+import type * as userData from "../userData.js";
+import type * as userDataDb from "../userDataDb.js";
 
 import type {
   ApiFromModules,
@@ -26,12 +30,16 @@ import type {
 declare const fullApi: ApiFromModules<{
   auth: typeof auth;
   authDb: typeof authDb;
+  comments: typeof comments;
+  community: typeof community;
   crons: typeof crons;
   geocoding: typeof geocoding;
   geocodingDb: typeof geocodingDb;
   incidents: typeof incidents;
   "lib/session": typeof lib_session;
   scrape: typeof scrape;
+  userData: typeof userData;
+  userDataDb: typeof userDataDb;
 }>;
 
 /**

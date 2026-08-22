@@ -86,4 +86,27 @@ export default defineSchema({
     service: v.string(),
     nextAvailableAt: v.number(),
   }).index("by_service", ["service"]),
+
+  savedAddresses: defineTable({
+    userId: v.id("users"),
+    label: v.string(),
+    address: v.string(),
+    addressNormalized: v.string(),
+    displayName: v.string(),
+    latitude: v.number(),
+    longitude: v.number(),
+    createdAt: v.number(),
+  })
+    .index("by_user", ["userId"])
+    .index("by_user_address", ["userId", "addressNormalized"]),
+
+  comments: defineTable({
+    incidentId: v.id("incidents"),
+    userId: v.id("users"),
+    body: v.string(),
+    createdAt: v.number(),
+  })
+    .index("by_incident_created", ["incidentId", "createdAt"])
+    .index("by_user_created", ["userId", "createdAt"])
+    .index("by_created_at", ["createdAt"]),
 });

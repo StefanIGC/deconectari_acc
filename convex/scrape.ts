@@ -3,7 +3,7 @@
 import { v } from "convex/values";
 import { action, internalAction } from "./_generated/server";
 import { internal } from "./_generated/api";
-import { ACC_DISCONNECTIONS_URL, parseAccDisconnections } from "../shared/accParser";
+import { ACC_DISCONNECTIONS_URL, ACC_FETCH_HEADERS, parseAccDisconnections } from "../shared/accParser";
 import { requireAdminSession } from "./lib/session";
 
 type RefreshResult = {
@@ -19,10 +19,7 @@ async function fetchSnapshot() {
   const timeout = setTimeout(() => controller.abort(), 30_000);
   try {
     const response = await fetch(ACC_DISCONNECTIONS_URL, {
-      headers: {
-        Accept: "text/html,application/xhtml+xml",
-        "User-Agent": "ApaAproape/1.0 (+https://acc.md/disconnections; daily public-data refresh)",
-      },
+      headers: ACC_FETCH_HEADERS,
       signal: controller.signal,
     });
     if (!response.ok) throw new Error(`ACC a răspuns cu statutul ${response.status}.`);

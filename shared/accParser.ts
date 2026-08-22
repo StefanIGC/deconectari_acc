@@ -4,6 +4,12 @@ import type { IncidentCategory, ParsedIncident } from "./incident";
 import { compactText, uniqueStrings } from "./text";
 
 export const ACC_DISCONNECTIONS_URL = "https://acc.md/disconnections";
+export const ACC_FETCH_HEADERS = {
+  Accept: "text/html,application/xhtml+xml",
+  "Accept-Language": "ro-MD,ro;q=0.9",
+  "Cache-Control": "no-cache",
+  "User-Agent": "ApaAproape/1.2 (+https://apa-aproape.stefanchiciuc.workers.dev)",
+} as const;
 
 function sourceId(parts: string[]): string {
   return createHash("sha256").update(parts.map(compactText).join("||")).digest("hex");
@@ -23,14 +29,9 @@ function splitAffectedStreets(value: string): string[] {
 }
 
 function makeIncident(input: Omit<ParsedIncident, "sourceId" | "sourceUrl">): ParsedIncident {
-  const identity = [
-    input.category,
-    input.ticketNumber,
-    input.address,
-    input.publishedAt,
-    input.detectedAt,
-    input.rawText,
-  ];
+  const identity = input.ticketNumber
+    ? [input.category, input.ticketNumber, input.address]
+    : [input.category, input.publishedAt, input.address];
 
   return {
     ...input,
@@ -108,7 +109,8 @@ function parseTableSection($: CheerioAPI, mapping: TableMapping): ParsedIncident
   section.find("table tbody tr").each((_rowIndex, rowElement) => {
     const row = $(rowElement);
     if (row.hasClass("sector_title")) {
-      sector = compactText(row.text()).replace(/^\(|\)$/g, "");
+      const title = compactText(row.text());
+      sector = title.startsWith("(") && title.endsWith(")") ? compactText(title.slice(1, -1)) : title;
       return;
     }
     if (row.hasClass("spacer")) return;
