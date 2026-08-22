@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { distanceMeters, incidentsWithinRadius } from "../shared/geo";
+import { distanceMeters, incidentsWithinRadius, nearbyAddressSuggestions } from "../shared/geo";
 import type { StoredIncident } from "../shared/incident";
 
 const baseIncident: StoredIncident = {
@@ -55,5 +55,15 @@ describe("geographic matching", () => {
       1_000,
     );
     expect(matches).toEqual([]);
+  });
+
+  it("suggests only unique addresses already found in the geographic radius", () => {
+    const suggestions = nearbyAddressSuggestions([
+      { ...baseIncident, sourceId: "farther", distanceMeters: 800 },
+      { ...baseIncident, sourceId: "closer", address: "STR TEST 1", distanceMeters: 120 },
+      { ...baseIncident, sourceId: "second", address: "str. Test 2", distanceMeters: 350 },
+    ]);
+
+    expect(suggestions.map((incident) => incident.sourceId)).toEqual(["closer", "second"]);
   });
 });

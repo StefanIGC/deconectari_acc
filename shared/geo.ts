@@ -1,4 +1,5 @@
 import type { StoredIncident } from "./incident";
+import { normalizeText } from "./text";
 
 export type GeoPoint = {
   latitude: number;
@@ -49,6 +50,17 @@ export function incidentsWithinRadius(
     }))
     .filter((incident) => incident.distanceMeters <= radiusMeters)
     .sort((a, b) => a.distanceMeters - b.distanceMeters);
+}
+
+export function nearbyAddressSuggestions(incidents: NearbyIncident[], limit = 8): NearbyIncident[] {
+  const unique = new Map<string, NearbyIncident>();
+  for (const incident of incidents) {
+    if (!incident.address) continue;
+    const key = normalizeText(incident.address);
+    const existing = unique.get(key);
+    if (!existing || incident.distanceMeters < existing.distanceMeters) unique.set(key, incident);
+  }
+  return [...unique.values()].sort((a, b) => a.distanceMeters - b.distanceMeters).slice(0, limit);
 }
 
 export function formatDistance(distance: number): string {

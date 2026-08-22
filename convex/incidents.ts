@@ -1,7 +1,6 @@
 import { v } from "convex/values";
 import { query, internalMutation } from "./_generated/server";
 import { CATEGORY_LABELS, INCIDENT_CATEGORIES, type ParsedIncident, type StoredIncident } from "../shared/incident";
-import { buildAddressSuggestions, matchIncidents } from "../shared/matching";
 
 const categoryValidator = v.union(
   v.literal("planned_notice"),
@@ -158,14 +157,4 @@ export const summary = query({
       latestRun,
     };
   },
-});
-
-export const suggestions = query({
-  args: { query: v.string() },
-  handler: async (ctx, args) => buildAddressSuggestions(await activeIncidents(ctx), args.query, 8),
-});
-
-export const matches = query({
-  args: { address: v.string() },
-  handler: async (ctx, args) => matchIncidents(await activeIncidents(ctx), args.address).slice(0, 50),
 });

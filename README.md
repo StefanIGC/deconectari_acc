@@ -2,7 +2,7 @@
 
 Aplicație React + Convex care citește zilnic datele publice despre deconectări și avarii de pe
 [acc.md/disconnections](https://acc.md/disconnections), păstrează un istoric normalizat în Convex și
-permite verificarea unei adrese cu autocomplete și potrivire tolerantă la diacritice.
+permite localizarea directă a unei adrese pe hartă și verificarea geografică a sistărilor din jur.
 
 ## Funcționalități
 
@@ -10,6 +10,7 @@ permite verificarea unei adrese cu autocomplete și potrivire tolerantă la diac
 - textul original ACC este păstrat alături de câmpurile normalizate;
 - hartă interactivă cu marcaje pe categorii și poziții aproximative semnalizate distinct;
 - verificarea geografică a incidentelor pe o rază de 500 m, 1 km, 2 km sau 5 km;
+- sugestiile de adrese provin numai din sistările aflate efectiv în raza selectată, ordonate după distanță;
 - coordonatele aproximative sunt grupate pe sector și excluse din calculul razei;
 - utilizatorii autentificați pot salva până la 10 adrese și le pot replasa instant pe hartă;
 - comentarii publice pe fiecare caz, cu scriere disponibilă doar utilizatorilor autentificați;
