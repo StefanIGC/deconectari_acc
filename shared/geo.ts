@@ -1,4 +1,5 @@
 import type { StoredIncident } from "./incident";
+import { incidentGeocodingParts } from "./addressNormalization";
 import { normalizeText } from "./text";
 
 export type GeoPoint = {
@@ -59,6 +60,12 @@ export function approximateLocation(sector: string, seed: string): GeoPoint {
     displayName: sector ? `Poziție aproximativă — ${sector}` : "Poziție aproximativă — Chișinău",
     quality: "approximate",
   };
+}
+
+export function approximateIncidentLocation(incident: StoredIncident): GeoPoint {
+  const { city } = incidentGeocodingParts(incident);
+  const locality = city && normalizeText(city) !== "chisinau" ? city : incident.sector;
+  return approximateLocation(locality, incident.sourceId);
 }
 
 export function locationCentroid(sector: string): [number, number] {

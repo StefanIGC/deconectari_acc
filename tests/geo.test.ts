@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { approximateLocation, distanceMeters, incidentLocationKey, incidentsWithinRadius, nearbyAddressSuggestions } from "../shared/geo";
+import { approximateIncidentLocation, approximateLocation, distanceMeters, incidentLocationKey, incidentsWithinRadius, nearbyAddressSuggestions } from "../shared/geo";
 import type { StoredIncident } from "../shared/incident";
 
 const baseIncident: StoredIncident = {
@@ -42,6 +42,19 @@ describe("geographic matching", () => {
     expect(point.displayName).toContain("Budeşti");
     expect(point.latitude).toBeGreaterThan(47.04);
     expect(point.longitude).toBeGreaterThan(29.08);
+  });
+
+  it("prefers a locality parsed from the compact ACC address over a broad sector", () => {
+    const point = approximateIncidentLocation({
+      ...baseIncident,
+      sourceId: "bubuieci-fallback",
+      sector: "Botanica",
+      street: "Bubueci/Sat",
+      house: "F/N",
+      address: "Bubueci/Sat F/N",
+    });
+    expect(point.displayName).toContain("Bubuieci");
+    expect(point.longitude).toBeGreaterThan(28.93);
   });
 
   it("calculates plausible distances inside Chisinau", () => {

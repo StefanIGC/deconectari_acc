@@ -1,10 +1,8 @@
 import { useEffect, useMemo, useRef } from "react";
 import L from "leaflet";
 import { Crosshair, MapPinned } from "lucide-react";
-import { approximateLocation, type GeoPoint } from "../shared/geo";
+import { approximateIncidentLocation, type GeoPoint } from "../shared/geo";
 import { CATEGORY_LABELS, type IncidentCategory, type StoredIncident } from "../shared/incident";
-import { hasRecognizableStreet } from "../shared/addressNormalization";
-import { normalizeText } from "../shared/text";
 
 const CHISINAU_CENTER: L.LatLngExpression = [47.0105, 28.8638];
 
@@ -44,20 +42,6 @@ function popup(incident: StoredIncident): string {
     </div>`;
 }
 
-function approximatePopup(sector: string, incidents: StoredIncident[]): string {
-  const cases = incidents
-    .slice(0, 6)
-    .map((incident) => `<li><a href="#incident-${escapeHtml(incident.sourceId)}">${escapeHtml(incident.address || incident.reason)}</a></li>`)
-    .join("");
-  return `
-    <div class="map-popup approximate-popup">
-      <span>Zonă aproximativă</span>
-      <strong>${escapeHtml(sector || "Chișinău")}</strong>
-      <p>${incidents.length} ${incidents.length === 1 ? "caz fără coordonată precisă" : "cazuri fără coordonate precise"}. Nu sunt incluse în calculul razei.</p>
-      <ul>${cases}</ul>
-    </div>`;
-}
-
 export function IncidentMap({
   incidents,
   selectedLocation,
@@ -78,48 +62,23 @@ export function IncidentMap({
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   const overlayRef = useRef<L.LayerGroup | null>(null);
-  const located = useMemo(
-    () => incidents.filter(
-      (incident) =>
-        incident.latitude !== undefined &&
-        incident.longitude !== undefined &&
-        (incident.geocodeQuality !== "approximate" ||
-          incident.geocodeDisplayName?.startsWith("Poziție aproximativă pe") === true ||
-          hasRecognizableStreet(incident)),
-    ),
+  const mapped = useMemo(
+    () => incidents.map((incident) => {
+      if (incident.latitude !== undefined && incident.longitude !== undefined) return incident;
+      const fallback = approximateIncidentLocation(incident);
+      return {
+        ...incident,
+        latitude: fallback.latitude,
+        longitude: fallback.longitude,
+        geocodeQuality: fallback.quality,
+        geocodeDisplayName: fallback.displayName,
+      };
+    }),
     [incidents],
   );
-  const approximateGroups = useMemo(() => {
-    const groups = new Map<string, { sector: string; latitude: number; longitude: number; incidents: StoredIncident[] }>();
-    for (const incident of incidents) {
-      const hasCoordinates = incident.latitude !== undefined && incident.longitude !== undefined;
-      const streetLevelApproximation = incident.geocodeDisplayName?.startsWith("Poziție aproximativă pe") === true;
-      if (hasCoordinates && (incident.geocodeQuality !== "approximate" || streetLevelApproximation || hasRecognizableStreet(incident))) continue;
-      const fallback = hasCoordinates
-        ? { latitude: incident.latitude!, longitude: incident.longitude! }
-        : approximateLocation(incident.sector, incident.sourceId);
-      const groupLabel = incident.sector || "Chișinău";
-      const key = normalizeText(incident.sector || incident.geocodeDisplayName || "Chișinău");
-      const existing = groups.get(key);
-      if (existing) {
-        const count = existing.incidents.length;
-        existing.latitude = (existing.latitude * count + fallback.latitude) / (count + 1);
-        existing.longitude = (existing.longitude * count + fallback.longitude) / (count + 1);
-        existing.incidents.push(incident);
-      } else {
-        groups.set(key, {
-          sector: groupLabel,
-          latitude: fallback.latitude,
-          longitude: fallback.longitude,
-          incidents: [incident],
-        });
-      }
-    }
-    return [...groups.values()];
-  }, [incidents]);
   const approximateCount = useMemo(
-    () => approximateGroups.reduce((total, group) => total + group.incidents.length, 0),
-    [approximateGroups],
+    () => mapped.filter((incident) => incident.geocodeQuality === "approximate").length,
+    [mapped],
   );
 
   useEffect(() => {
@@ -167,7 +126,7 @@ export function IncidentMap({
     let focusedPoint: L.LatLngExpression | null = null;
     let focusedIsApproximate = false;
 
-    for (const incident of located) {
+    for (const incident of mapped) {
       const point: L.LatLngExpression = [incident.latitude!, incident.longitude!];
       bounds.push(point);
       const nearby = nearbyIds.has(incident.sourceId);
@@ -186,27 +145,6 @@ export function IncidentMap({
         focusedMarker = marker;
         focusedPoint = point;
         focusedIsApproximate = incident.geocodeQuality === "approximate";
-      }
-    }
-
-    for (const group of approximateGroups) {
-      const point: L.LatLngExpression = [group.latitude, group.longitude];
-      bounds.push(point);
-      const marker = L.circleMarker(point, {
-        radius: Math.min(18, 9 + Math.sqrt(group.incidents.length) * 2),
-        color: "#ffffff",
-        weight: 3,
-        fillColor: "#879793",
-        fillOpacity: 0.78,
-        dashArray: "3 3",
-      })
-        .bindPopup(approximatePopup(group.sector, group.incidents), { maxWidth: 330 })
-        .bindTooltip(`${group.incidents.length} cazuri — ${group.sector || "zonă aproximativă"}`, { direction: "top" })
-        .addTo(layer);
-      if (group.incidents.some((incident) => incident.sourceId === focusedIncident?.sourceId)) {
-        focusedMarker = marker;
-        focusedPoint = point;
-        focusedIsApproximate = true;
       }
     }
 
@@ -242,15 +180,15 @@ export function IncidentMap({
       map.flyTo(focusedPoint, focusedIsApproximate ? 14 : 17, { animate: true, duration: 0.7 });
       focusedMarker.openPopup();
     }
-  }, [approximateGroups, focusedIncident, located, nearbyIds, radiusMeters, selectedLocation]);
+  }, [focusedIncident, mapped, nearbyIds, radiusMeters, selectedLocation]);
 
   return (
     <div className="map-frame">
       <div className="map-status">
         <MapPinned size={17} />
-        <strong>{located.length}</strong>
-        <span>adrese pe hartă</span>
-        {approximateCount > 0 && <><b>+{approximateCount}</b><span>în {approximateGroups.length} zone</span></>}
+        <strong>{mapped.length}</strong>
+        <span>cazuri pe hartă</span>
+        {approximateCount > 0 && <><b>{approximateCount}</b><span>aproximative</span></>}
       </div>
       {selectedLocation && (
         <div className="map-location-pill"><Crosshair size={15} /> Zona verificată în jurul adresei</div>
@@ -261,7 +199,6 @@ export function IncidentMap({
           <span key={category}><i style={{ background: color }} />{CATEGORY_LABELS[category]}</span>
         ))}
         <span><i className="street-approximate-dot" />Adresă cu poziție aproximativă</span>
-        <span><i className="approximate-dot" />Grup de sector — exclus din rază</span>
       </div>
     </div>
   );

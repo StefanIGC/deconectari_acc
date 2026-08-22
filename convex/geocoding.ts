@@ -3,7 +3,7 @@
 import { v } from "convex/values";
 import { action, internalAction } from "./_generated/server";
 import { internal } from "./_generated/api";
-import { approximateLocation, locationCentroid, type GeoPoint } from "../shared/geo";
+import { approximateIncidentLocation, approximateLocation, locationCentroid, type GeoPoint } from "../shared/geo";
 import type { StoredIncident } from "../shared/incident";
 import { estimateNumberedAddress, type NumberedAddressPoint } from "../shared/addressInterpolation";
 import {
@@ -485,7 +485,7 @@ async function locateIncident(
       ? aiAddress
       : null;
   if (isPlaceholderStreet(normalizedParts.street)) {
-    return approximateLocation(incident.sector, incident.sourceId);
+    return approximateIncidentLocation(incident);
   }
   if (normalizedParts.street && !normalizedParts.house && !deterministicIntersection) {
     const street = useAiAddress?.street || normalizedParts.street;
@@ -493,10 +493,10 @@ async function locateIncident(
     const query = useAiAddress?.queries[0] || [street, locality, "Moldova"].filter(Boolean).join(", ");
     const streetPoint = await locateStreetCenter(ctx, street, locality, spacingMs, force, query);
     if (streetPoint) return streetPoint;
-    return approximateLocation(incident.sector, incident.sourceId);
+    return approximateIncidentLocation(incident);
   }
   if ((!normalizedParts.street || !normalizedParts.house) && !deterministicIntersection) {
-    return approximateLocation(incident.sector, incident.sourceId);
+    return approximateIncidentLocation(incident);
   }
   if (useAiAddress) {
     if (useAiAddress.street && useAiAddress.intersectionStreet) {
@@ -657,7 +657,7 @@ async function locateIncident(
   const streetPoint = await locateStreetCenter(ctx, fallbackStreet, fallbackLocality, spacingMs, force);
   if (streetPoint) return streetPoint;
 
-  const fallback = approximateLocation(incident.sector, incident.sourceId);
+  const fallback = approximateIncidentLocation(incident);
   const fallbackQuery = incidentGeocodingQueries(incident)[0] ?? incident.address;
   await ctx.runMutation(internal.geocodingDb.saveCached, {
     queryNormalized: normalizeText(fallbackQuery),
