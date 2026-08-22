@@ -40,7 +40,7 @@ import { api } from "../convex/_generated/api";
 import type { IncidentComment, SavedAddress } from "../shared/community";
 import { formatDistance, incidentsWithinRadius, nearbyAddressSuggestions, type GeoPoint, type NearbyIncident } from "../shared/geo";
 import { CATEGORY_LABELS, INCIDENT_CATEGORIES, type IncidentCategory, type IncidentDraft, type StoredIncident } from "../shared/incident";
-import { formatServiceDate, incidentPeriod, incidentServiceDate, localDateKey } from "../shared/incidentTime";
+import { formatServiceDate, incidentPeriod, incidentServiceDate, incidentWasVisibleOnDate, localDateKey } from "../shared/incidentTime";
 import { normalizeText } from "../shared/text";
 import { IncidentMap } from "./IncidentMap";
 import { mockIncidents } from "./mockData";
@@ -502,6 +502,7 @@ function Dashboard({
   const [locationLoading, setLocationLoading] = useState(false);
   const [locationError, setLocationError] = useState("");
   const [radiusMeters, setRadiusMeters] = useState(1_000);
+  const [mapDate, setMapDate] = useState(() => localDateKey());
   const [savingAddress, setSavingAddress] = useState(false);
   const [saveMessage, setSaveMessage] = useState("");
   const [incidentEditor, setIncidentEditor] = useState<{ mode: "create" } | { mode: "edit"; incident: StoredIncident } | null>(null);
@@ -511,6 +512,7 @@ function Dashboard({
   const autocompleteRequestRef = useRef(0);
 
   const today = useMemo(() => localDateKey(), []);
+  const yesterday = useMemo(() => localDateKey(Date.now() - 86_400_000), []);
   const { currentIncidents, historicalIncidents } = useMemo(() => {
     const current: StoredIncident[] = [];
     const history: StoredIncident[] = [];
@@ -535,9 +537,13 @@ function Dashboard({
   }, [incidents, today]);
   const viewIncidents = viewMode === "current" ? currentIncidents : historicalIncidents;
   const viewSummary = useMemo(() => ({ ...buildSummary(viewIncidents), latestRun: summary.latestRun }), [summary.latestRun, viewIncidents]);
+  const mapIncidents = useMemo(
+    () => incidents.filter((incident) => incidentWasVisibleOnDate(incident, mapDate)),
+    [incidents, mapDate],
+  );
   const geographicMatches = useMemo(
-    () => (selectedLocation ? incidentsWithinRadius(currentIncidents, selectedLocation, radiusMeters) : []),
-    [currentIncidents, radiusMeters, selectedLocation],
+    () => (selectedLocation ? incidentsWithinRadius(mapIncidents, selectedLocation, radiusMeters) : []),
+    [mapIncidents, radiusMeters, selectedLocation],
   );
   const radiusSuggestions = useMemo(() => {
     return nearbyAddressSuggestions(geographicMatches, 8);
@@ -613,6 +619,7 @@ function Dashboard({
 
   const showIncidentOnMap = (incident: StoredIncident) => {
     setMapPickerActive(false);
+    setMapDate(incidentServiceDate(incident) ?? localDateKey(incident.lastSeenAt));
     setFocusedIncident((current) => ({ sourceId: incident.sourceId, request: (current?.request ?? 0) + 1 }));
     scrollToMap();
   };
@@ -891,12 +898,17 @@ function Dashboard({
 
         <section className="map-section" id="map">
           <div className="section-heading map-heading">
-            <div><span className="section-kicker">Hartă interactivă</span><h2>Deconectări în apropiere</h2><p>Vezi toate cazurile localizate și zona verificată în jurul adresei tale.</p></div>
-            <label className="radius-filter"><Radar size={16} /><span>Rază</span><select value={radiusMeters} onChange={(event) => setRadiusMeters(Number(event.target.value))}><option value={500}>500 m</option><option value={1000}>1 km</option><option value={2000}>2 km</option><option value={5000}>5 km</option></select><ChevronDown size={15} /></label>
+            <div><span className="section-kicker">Hartă interactivă</span><h2>{mapDate === today ? "Deconectări în apropiere" : "Arhiva deconectărilor"}</h2><p>{mapDate === today ? "Vezi toate cazurile localizate și zona verificată în jurul adresei tale." : `${mapIncidents.length} cazuri păstrate pentru data selectată.`}</p></div>
+            <div className="map-controls">
+              <label className="map-date-filter"><CalendarDays size={16} /><span>Data</span><input type="date" value={mapDate} onChange={(event) => { setMapDate(event.target.value); setFocusedIncident(null); }} /></label>
+              {mapDate !== yesterday && <button className="map-today-button" type="button" onClick={() => { setMapDate(yesterday); setFocusedIncident(null); }}>Ieri</button>}
+              {mapDate !== today && <button className="map-today-button" type="button" onClick={() => { setMapDate(today); setFocusedIncident(null); }}>Astăzi</button>}
+              <label className="radius-filter"><Radar size={16} /><span>Rază</span><select value={radiusMeters} onChange={(event) => setRadiusMeters(Number(event.target.value))}><option value={500}>500 m</option><option value={1000}>1 km</option><option value={2000}>2 km</option><option value={5000}>5 km</option></select><ChevronDown size={15} /></label>
+            </div>
           </div>
           {mapPickerActive && <div className="map-picker-notice"><MapPin size={17} /><span><strong>Alege locația ta</strong> — apasă punctul exact direct pe hartă.</span><button type="button" onClick={() => setMapPickerActive(false)}>Anulează</button></div>}
           <IncidentMap
-            incidents={currentIncidents}
+            incidents={mapIncidents}
             selectedLocation={selectedLocation}
             radiusMeters={radiusMeters}
             nearbyIds={nearbyIds}
@@ -964,7 +976,7 @@ function Dashboard({
               session={session}
               onAddComment={onAddComment}
               onRequestLogin={() => setAuthOpen(true)}
-              onShowOnMap={viewMode === "current" ? showIncidentOnMap : undefined}
+              onShowOnMap={showIncidentOnMap}
               onEditIncident={(selected) => setIncidentEditor({ mode: "edit", incident: selected })}
               onDeleteIncident={onRemoveIncident}
               archived={viewMode === "history"}

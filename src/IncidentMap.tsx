@@ -230,6 +230,8 @@ export function IncidentMap({
       });
     } else if (!focusedMarker && bounds.length > 0) {
       map.fitBounds(L.latLngBounds(bounds), { padding: [28, 28], maxZoom: 13 });
+    } else if (!focusedMarker) {
+      map.setView(CHISINAU_CENTER, 12);
     }
 
     if (focusedMarker && focusedPoint) {

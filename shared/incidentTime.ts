@@ -82,6 +82,44 @@ export function shouldBeCurrent(incident: StoredIncident, today = localDateKey()
   return period === "current" || period === "upcoming";
 }
 
+export function incidentWasVisibleOnDate(incident: StoredIncident, selectedDate: string): boolean {
+  const serviceDate = incidentServiceDate(incident);
+  if (incident.category === "planned_notice" && serviceDate) return serviceDate === selectedDate;
+
+  const firstSeenDate = localDateKey(incident.firstSeenAt);
+  const lastSeenDate = localDateKey(incident.lastSeenAt);
+  if (firstSeenDate <= selectedDate && selectedDate <= lastSeenDate) return true;
+  return serviceDate === selectedDate;
+}
+
+export function mergeIncidentTimelines(incidents: StoredIncident[]): StoredIncident[] {
+  const groups = new Map<string, { selected: StoredIncident; firstSeenAt: number; lastSeenAt: number }>();
+  for (const incident of incidents) {
+    const logicalKey = [
+      incident.category,
+      normalizeText(incident.ticketNumber),
+      normalizeText(incident.address),
+      incidentServiceDate(incident) ?? "fara-data",
+    ].join("|");
+    const group = groups.get(logicalKey);
+    if (!group) {
+      groups.set(logicalKey, { selected: incident, firstSeenAt: incident.firstSeenAt, lastSeenAt: incident.lastSeenAt });
+      continue;
+    }
+    group.firstSeenAt = Math.min(group.firstSeenAt, incident.firstSeenAt);
+    group.lastSeenAt = Math.max(group.lastSeenAt, incident.lastSeenAt);
+    if (
+      (incident.active && !group.selected.active) ||
+      (incident.active === group.selected.active && incident.lastSeenAt > group.selected.lastSeenAt)
+    ) group.selected = incident;
+  }
+  return [...groups.values()].map((group) => ({
+    ...group.selected,
+    firstSeenAt: group.firstSeenAt,
+    lastSeenAt: group.lastSeenAt,
+  }));
+}
+
 export function formatServiceDate(incident: StoredIncident): string {
   const key = incidentServiceDate(incident);
   if (!key) return incident.reconnectAt || incident.disconnectedAt || incident.detectedAt || incident.publishedAt || "Ora nu este indicată";

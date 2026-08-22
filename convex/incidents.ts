@@ -2,8 +2,7 @@ import { v } from "convex/values";
 import { query, internalMutation } from "./_generated/server";
 import { CATEGORY_LABELS, INCIDENT_CATEGORIES, type ParsedIncident, type StoredIncident } from "../shared/incident";
 import { incidentLocationKey } from "../shared/geo";
-import { incidentServiceDate, localDateKey, shouldBeCurrent } from "../shared/incidentTime";
-import { normalizeText } from "../shared/text";
+import { localDateKey, mergeIncidentTimelines, shouldBeCurrent } from "../shared/incidentTime";
 
 const categoryValidator = v.union(
   v.literal("planned_notice"),
@@ -212,20 +211,7 @@ export const listAll = query({
   args: {},
   handler: async (ctx) => {
     const incidents = (await ctx.db.query("incidents").collect()) as StoredIncident[];
-    const unique = new Map<string, StoredIncident>();
-    for (const incident of incidents) {
-      const logicalKey = [
-        incident.category,
-        normalizeText(incident.ticketNumber),
-        normalizeText(incident.address),
-        incidentServiceDate(incident) ?? "fara-data",
-      ].join("|");
-      const existing = unique.get(logicalKey);
-      if (!existing || (incident.active && !existing.active) || (incident.active === existing.active && incident.lastSeenAt > existing.lastSeenAt)) {
-        unique.set(logicalKey, incident);
-      }
-    }
-    return [...unique.values()].sort((a, b) => b.lastSeenAt - a.lastSeenAt);
+    return mergeIncidentTimelines(incidents).sort((a, b) => b.lastSeenAt - a.lastSeenAt);
   },
 });
 
