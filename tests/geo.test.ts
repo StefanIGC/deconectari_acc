@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { approximateLocation, distanceMeters, incidentsWithinRadius, nearbyAddressSuggestions } from "../shared/geo";
+import { approximateLocation, distanceMeters, incidentLocationKey, incidentsWithinRadius, nearbyAddressSuggestions } from "../shared/geo";
 import type { StoredIncident } from "../shared/incident";
 
 const baseIncident: StoredIncident = {
@@ -30,6 +30,12 @@ const baseIncident: StoredIncident = {
 };
 
 describe("geographic matching", () => {
+  it("builds a stable location key while rejecting unnamed addresses", () => {
+    expect(incidentLocationKey(baseIncident)).toBe("test 1|centru");
+    expect(incidentLocationKey({ address: "str. Fără nume", sector: "Budeşti" })).toBeNull();
+    expect(incidentLocationKey({ address: "Vadul lui Vodă F/N", sector: "Vadul lui Vodă" })).toBeNull();
+  });
+
   it("places an unresolved incident near its declared locality", () => {
     const point = approximateLocation("Budeşti (Ciocana)", "incident-1");
     expect(point.quality).toBe("approximate");

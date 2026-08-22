@@ -12,6 +12,12 @@ export type NearbyIncident = StoredIncident & {
   distanceMeters: number;
 };
 
+export function incidentLocationKey(incident: Pick<StoredIncident, "address" | "sector">): string | null {
+  const address = normalizeText(incident.address);
+  if (!address || address.includes("fara nume") || /(?:^|\s)f\s*(?:\/|\s)\s*n(?:\s|$)/.test(address)) return null;
+  return `${address}|${normalizeText(incident.sector)}`;
+}
+
 const EARTH_RADIUS_METERS = 6_371_000;
 const LOCATION_CENTROIDS: Array<[string, number, number]> = [
   ["vadul lui voda", 47.0915, 29.0755],

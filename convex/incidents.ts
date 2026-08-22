@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { query, internalMutation } from "./_generated/server";
 import { CATEGORY_LABELS, INCIDENT_CATEGORIES, type ParsedIncident, type StoredIncident } from "../shared/incident";
+import { incidentLocationKey } from "../shared/geo";
 import { incidentServiceDate, localDateKey, shouldBeCurrent } from "../shared/incidentTime";
 import { normalizeText } from "../shared/text";
 
@@ -33,6 +34,34 @@ const incidentValidator = v.object({
   sourceUrl: v.string(),
 });
 
+type StoredLocation = Pick<StoredIncident, "latitude" | "longitude" | "geocodeQuality" | "geocodeDisplayName">;
+type LocationCandidate = Pick<
+  StoredIncident,
+  "address" | "sector" | "lastSeenAt" | "latitude" | "longitude" | "geocodeQuality" | "geocodeDisplayName"
+>;
+
+function reusableExactLocations(incidents: LocationCandidate[]): Map<string, StoredLocation> {
+  const locations = new Map<string, StoredLocation>();
+  const newestFirst = [...incidents].sort((left, right) => right.lastSeenAt - left.lastSeenAt);
+  for (const incident of newestFirst) {
+    const key = incidentLocationKey(incident);
+    if (
+      !key ||
+      locations.has(key) ||
+      incident.geocodeQuality !== "exact" ||
+      incident.latitude === undefined ||
+      incident.longitude === undefined
+    ) continue;
+    locations.set(key, {
+      latitude: incident.latitude,
+      longitude: incident.longitude,
+      geocodeQuality: "exact",
+      geocodeDisplayName: incident.geocodeDisplayName,
+    });
+  }
+  return locations;
+}
+
 export const replaceSnapshot = internalMutation({
   args: {
     incidents: v.array(incidentValidator),
@@ -45,6 +74,7 @@ export const replaceSnapshot = internalMutation({
     const today = localDateKey(args.startedAt);
     const current = await ctx.db.query("incidents").collect();
     const currentBySourceId = new Map(current.map((incident) => [incident.sourceId, incident]));
+    const knownLocations = reusableExactLocations(current);
     const tombstones = await ctx.db.query("incidentTombstones").collect();
     const deletedSourceIds = new Set(tombstones.map((tombstone) => tombstone.sourceId));
     const visibleIncoming = (args.incidents as ParsedIncident[]).filter((incident) => !deletedSourceIds.has(incident.sourceId));
@@ -55,6 +85,7 @@ export const replaceSnapshot = internalMutation({
 
     for (const incident of visibleIncoming) {
       const existing = currentBySourceId.get(incident.sourceId);
+      const inheritedLocation = knownLocations.get(incidentLocationKey(incident) ?? "");
       const incomingActive = shouldBeCurrent({
         ...incident,
         active: true,
@@ -68,6 +99,7 @@ export const replaceSnapshot = internalMutation({
         } else {
           await ctx.db.patch(existing._id, {
             ...incident,
+            ...(existing.latitude === undefined || existing.longitude === undefined ? inheritedLocation : undefined),
             active,
             lastSeenAt: now,
             sourceKind: "acc",
@@ -79,6 +111,7 @@ export const replaceSnapshot = internalMutation({
       } else {
         await ctx.db.insert("incidents", {
           ...incident,
+          ...inheritedLocation,
           active,
           firstSeenAt: now,
           lastSeenAt: now,
@@ -111,6 +144,23 @@ export const replaceSnapshot = internalMutation({
     });
 
     return { recordsFound: args.incidents.length, inserted, updated, deactivated, completedAt: now };
+  },
+});
+
+export const inheritKnownLocations = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const incidents = await ctx.db.query("incidents").collect();
+    const knownLocations = reusableExactLocations(incidents);
+    let repaired = 0;
+    for (const incident of incidents) {
+      if (!incident.active || (incident.latitude !== undefined && incident.longitude !== undefined)) continue;
+      const location = knownLocations.get(incidentLocationKey(incident) ?? "");
+      if (!location) continue;
+      await ctx.db.patch(incident._id, location);
+      repaired += 1;
+    }
+    return { repaired };
   },
 });
 
