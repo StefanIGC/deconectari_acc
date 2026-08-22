@@ -430,33 +430,38 @@ async function locateStreetCenter(
   preferredQuery?: string,
 ): Promise<GeoPoint | null> {
   if (!street || isPlaceholderStreet(street)) return null;
-  const query = preferredQuery || [street, locality || "Chișinău", "Moldova"].filter(Boolean).join(", ");
-  const queryNormalized = normalizeText(`centru strada ${query}`);
-  const cached: any = await ctx.runQuery(internal.geocodingDb.getCached, { queryNormalized });
-  if (!force && cached?.quality === "approximate") {
-    return {
-      latitude: cached.latitude,
-      longitude: cached.longitude,
-      displayName: cached.displayName,
+  const deterministicQuery = [street, locality || "Chișinău", "Moldova"].filter(Boolean).join(", ");
+  // Prefer the deterministic street + parsed locality query. AI suggestions are
+  // fallbacks because a landmark name can contain the same street tokens.
+  for (const query of uniqueStrings([deterministicQuery, preferredQuery || ""])) {
+    const queryNormalized = normalizeText(`centru strada ${query}`);
+    const cached: any = await ctx.runQuery(internal.geocodingDb.getCached, { queryNormalized });
+    if (!force && cached?.quality === "approximate") {
+      return {
+        latitude: cached.latitude,
+        longitude: cached.longitude,
+        displayName: cached.displayName,
+        quality: "approximate",
+      };
+    }
+
+    const streetPoint = await nominatimIncidentSearch(ctx, query, "", spacingMs, street);
+    if (!streetPoint) continue;
+    const approximateStreetPoint: GeoPoint = {
+      ...streetPoint,
+      displayName: `Poziție aproximativă pe ${streetPoint.displayName}`,
       quality: "approximate",
     };
+    await ctx.runMutation(internal.geocodingDb.saveCached, {
+      queryNormalized,
+      latitude: approximateStreetPoint.latitude,
+      longitude: approximateStreetPoint.longitude,
+      displayName: approximateStreetPoint.displayName,
+      quality: approximateStreetPoint.quality,
+    });
+    return approximateStreetPoint;
   }
-
-  const streetPoint = await nominatimIncidentSearch(ctx, query, "", spacingMs, street);
-  if (!streetPoint) return null;
-  const approximateStreetPoint: GeoPoint = {
-    ...streetPoint,
-    displayName: `Poziție aproximativă pe ${streetPoint.displayName}`,
-    quality: "approximate",
-  };
-  await ctx.runMutation(internal.geocodingDb.saveCached, {
-    queryNormalized,
-    latitude: approximateStreetPoint.latitude,
-    longitude: approximateStreetPoint.longitude,
-    displayName: approximateStreetPoint.displayName,
-    quality: approximateStreetPoint.quality,
-  });
-  return approximateStreetPoint;
+  return null;
 }
 
 async function locateIncident(

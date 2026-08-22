@@ -13,6 +13,9 @@ const STREET_ALIASES: Array<[RegExp, string]> = [
   [/\bFatarilor\b/gi, "Făterilor"],
   [/\bF[ăâ]tarilor\b/gi, "Făterilor"],
   [/\bFeroviarelor\b/gi, "Feroviarilor"],
+  [/\bB\.?\s*Voievod\b/gi, "Bogdan-Voievod"],
+  [/[ȘŞS]efan\s+cel\s+Mare\b/gi, "Ștefan cel Mare și Sfânt"],
+  [/\bSt\.?\s*Cel\s+Mare\b/gi, "Ștefan cel Mare și Sfânt"],
   [/\bConstructorilo\b/gi, "Constructorilor"],
   [/\bStramosilo\b/gi, "Strămoșilor"],
   [/\bSfinta\s+Vineri\b/gi, "Sfânta Vineri"],
@@ -27,6 +30,7 @@ const LOCALITY_PREFIXES: Array<[RegExp, string]> = [
   [/^Bub(?:ueci)?(?:\/Sat)?\.?\s*/i, "Bubuieci"],
   [/^Col\.?\s*/i, "Colonița"],
   [/^Ghidighici\/Oras\s*/i, "Ghidighici"],
+  [/^Ghid\.?\s*/i, "Ghidighici"],
   [/^Stauc\.?\s*/i, "Stăuceni"],
   [/^Hulb\.?\s*/i, "Hulboaca"],
 ];

@@ -51,6 +51,8 @@ describe("ACC address normalization", () => {
     expect(canonicalStreet("str. Potîrnichii")).toBe("Strada Potârnichii");
     expect(canonicalStreet("str. L.Dumitriu")).toBe("Strada Liuba Dumitriu");
     expect(canonicalStreet("str. Fatarilor")).toBe("Strada Făterilor");
+    expect(canonicalStreet("str.B. Voievod")).toBe("Strada Bogdan-Voievod");
+    expect(canonicalStreet("str. Șefan cel Mare")).toBe("Strada Ștefan cel Mare și Sfânt");
   });
 
   it("builds precise house-first queries", () => {
@@ -84,6 +86,11 @@ describe("ACC address normalization", () => {
       house: "17",
       city: "Hulboaca",
     });
+    expect(incidentGeocodingParts(incident("Ghid.St.Cel Mare", "F/N", "Rîşcani"))).toEqual({
+      street: "Strada Ștefan cel Mare și Sfânt",
+      house: "",
+      city: "Ghidighici",
+    });
   });
 
   it("recovers a street and house shifted into the ACC house column", () => {
@@ -104,7 +111,7 @@ describe("ACC address normalization", () => {
 
   it("extracts a house number embedded in a planned-notice street", () => {
     expect(incidentGeocodingParts(incident("str.B. Voievod 10", "", ""))).toEqual({
-      street: "Strada B. Voievod",
+      street: "Strada Bogdan-Voievod",
       house: "10",
       city: "Chișinău",
     });
