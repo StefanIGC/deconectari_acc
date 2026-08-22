@@ -54,10 +54,24 @@ export default defineSchema({
     longitude: v.optional(v.number()),
     geocodeQuality: v.optional(v.union(v.literal("exact"), v.literal("approximate"))),
     geocodeDisplayName: v.optional(v.string()),
+    sourceKind: v.optional(v.union(v.literal("acc"), v.literal("community"))),
+    verificationStatus: v.optional(v.union(v.literal("verified"), v.literal("unverified"))),
+    submittedBy: v.optional(v.id("users")),
+    submittedByUsername: v.optional(v.string()),
+    manuallyEdited: v.optional(v.boolean()),
+    updatedAt: v.optional(v.number()),
+    updatedBy: v.optional(v.id("users")),
+    updatedByUsername: v.optional(v.string()),
   })
     .index("by_source_id", ["sourceId"])
     .index("by_active_category", ["active", "category"])
     .index("by_last_seen", ["lastSeenAt"]),
+
+  incidentTombstones: defineTable({
+    sourceId: v.string(),
+    deletedBy: v.id("users"),
+    deletedAt: v.number(),
+  }).index("by_source_id", ["sourceId"]),
 
   scrapeRuns: defineTable({
     trigger: v.union(v.literal("scheduled"), v.literal("manual")),

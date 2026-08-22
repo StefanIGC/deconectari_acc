@@ -12,6 +12,8 @@ import type * as auth from "../auth.js";
 import type * as authDb from "../authDb.js";
 import type * as comments from "../comments.js";
 import type * as community from "../community.js";
+import type * as communityIncidents from "../communityIncidents.js";
+import type * as communityIncidentsDb from "../communityIncidentsDb.js";
 import type * as crons from "../crons.js";
 import type * as geocoding from "../geocoding.js";
 import type * as geocodingDb from "../geocodingDb.js";
@@ -32,6 +34,8 @@ declare const fullApi: ApiFromModules<{
   authDb: typeof authDb;
   comments: typeof comments;
   community: typeof community;
+  communityIncidents: typeof communityIncidents;
+  communityIncidentsDb: typeof communityIncidentsDb;
   crons: typeof crons;
   geocoding: typeof geocoding;
   geocodingDb: typeof geocodingDb;

@@ -136,6 +136,33 @@ export const locateAddress = action({
   },
 });
 
+export const locateSubmittedAddress = internalAction({
+  args: { address: v.string(), sector: v.string(), seed: v.string() },
+  handler: async (ctx, args): Promise<GeoPoint> => {
+    const locality = cleanLocality(args.sector);
+    const query = [args.address, locality || "Chișinău", "Municipiul Chișinău", "Moldova"].filter(Boolean).join(", ");
+    const queryNormalized = normalizeText(query);
+    const cached: any = await ctx.runQuery(internal.geocodingDb.getCached, { queryNormalized });
+    if (cached) {
+      return {
+        latitude: cached.latitude,
+        longitude: cached.longitude,
+        displayName: cached.displayName,
+        quality: cached.quality,
+      };
+    }
+    const point = (await nominatimSearch(ctx, query, 1_100)) ?? approximateLocation(args.sector, args.seed);
+    await ctx.runMutation(internal.geocodingDb.saveCached, {
+      queryNormalized,
+      latitude: point.latitude,
+      longitude: point.longitude,
+      displayName: point.displayName,
+      quality: point.quality,
+    });
+    return point;
+  },
+});
+
 export const backfillMissing = internalAction({
   args: { limit: v.number(), spacingMs: v.number(), includeApproximate: v.optional(v.boolean()) },
   handler: async (ctx, args): Promise<BatchResult> => {

@@ -20,12 +20,16 @@ import {
   Map as MapIcon,
   MapPin,
   MessageCircle,
+  Pencil,
+  PlusCircle,
   Radar,
   RefreshCw,
   Search,
   Send,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Trash2,
   UserPlus,
   Waves,
   X,
@@ -33,7 +37,7 @@ import {
 import { api } from "../convex/_generated/api";
 import type { IncidentComment, SavedAddress } from "../shared/community";
 import { formatDistance, incidentsWithinRadius, type GeoPoint, type NearbyIncident } from "../shared/geo";
-import { CATEGORY_LABELS, INCIDENT_CATEGORIES, type IncidentCategory, type StoredIncident } from "../shared/incident";
+import { CATEGORY_LABELS, INCIDENT_CATEGORIES, type IncidentCategory, type IncidentDraft, type StoredIncident } from "../shared/incident";
 import { buildAddressSuggestions, matchIncidents, type IncidentMatch } from "../shared/matching";
 import { normalizeText } from "../shared/text";
 import { IncidentMap } from "./IncidentMap";
@@ -136,6 +140,9 @@ function ConnectedApp() {
   const listSavedAddressesAction = useAction(api.userData.listSavedAddresses);
   const saveAddressAction = useAction(api.userData.saveAddress);
   const removeAddressAction = useAction(api.userData.removeAddress);
+  const createIncidentAction = useAction(api.communityIncidents.create);
+  const updateIncidentAction = useAction(api.communityIncidents.update);
+  const removeIncidentAction = useAction(api.communityIncidents.remove);
   const [session, setSession] = useState<Session | null>(() => readSession());
   const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>([]);
 
@@ -223,6 +230,26 @@ function ConnectedApp() {
     await addCommentAction({ token: session.token, incidentId: incidentId as any, body });
   };
 
+  const createIncident = async (draft: IncidentDraft) => {
+    if (!session) throw new Error("Autentifică-te pentru a raporta o deconectare.");
+    await createIncidentAction({ token: session.token, ...draft });
+  };
+
+  const updateIncident = async (incidentId: string, draft: IncidentDraft) => {
+    if (!session || session.role !== "admin") throw new Error("Este necesar un cont de administrator.");
+    await updateIncidentAction({
+      token: session.token,
+      incidentId: incidentId as any,
+      ...draft,
+      verificationStatus: draft.verificationStatus ?? "verified",
+    });
+  };
+
+  const removeIncident = async (incidentId: string) => {
+    if (!session || session.role !== "admin") throw new Error("Este necesar un cont de administrator.");
+    await removeIncidentAction({ token: session.token, incidentId: incidentId as any });
+  };
+
   return (
     <Dashboard
       incidents={incidents}
@@ -238,6 +265,9 @@ function ConnectedApp() {
       onSaveAddress={saveAddress}
       onRemoveAddress={removeAddress}
       onAddComment={addComment}
+      onCreateIncident={createIncident}
+      onUpdateIncident={updateIncident}
+      onRemoveIncident={removeIncident}
     />
   );
 }
@@ -247,7 +277,8 @@ function DemoApp() {
   const [lastRefresh, setLastRefresh] = useState(Date.now() - 18 * 60_000);
   const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>([]);
   const [comments, setComments] = useState<IncidentComment[]>([]);
-  const summary = { ...buildSummary(mockIncidents), latestRun: { ...buildSummary(mockIncidents).latestRun!, completedAt: lastRefresh } };
+  const [demoIncidents, setDemoIncidents] = useState<StoredIncident[]>(mockIncidents);
+  const summary = { ...buildSummary(demoIncidents), latestRun: { ...buildSummary(demoIncidents).latestRun!, completedAt: lastRefresh } };
 
   const authenticate = async (mode: AuthMode, username: string, password: string) => {
     await new Promise((resolve) => setTimeout(resolve, 450));
@@ -277,7 +308,7 @@ function DemoApp() {
 
   const locateAddress: LocationResolver = async (address) => {
     await new Promise((resolve) => setTimeout(resolve, 350));
-    const matched = matchIncidents(mockIncidents, address).find(
+    const matched = matchIncidents(demoIncidents, address).find(
       (incident) => incident.latitude !== undefined && incident.longitude !== undefined,
     );
     if (!matched) return { latitude: 47.0105, longitude: 28.8638, displayName: address, quality: "approximate" };
@@ -301,7 +332,7 @@ function DemoApp() {
 
   const addComment = async (incidentId: string, body: string) => {
     if (!session) throw new Error("Autentifică-te pentru a comenta.");
-    const incident = mockIncidents.find((item) => (item._id || item.sourceId) === incidentId);
+    const incident = demoIncidents.find((item) => (item._id || item.sourceId) === incidentId);
     setComments((current) => [{
       _id: `comment-${Date.now()}`,
       incidentId,
@@ -313,9 +344,52 @@ function DemoApp() {
     }, ...current]);
   };
 
+  const createIncident = async (draft: IncidentDraft) => {
+    if (!session) throw new Error("Autentifică-te pentru a raporta o deconectare.");
+    const now = Date.now();
+    const sourceId = `community-demo-${now}`;
+    setDemoIncidents((current) => [{
+      ...draft,
+      sourceId,
+      ticketNumber: draft.ticketNumber || "",
+      street: draft.address,
+      house: "",
+      publishedAt: draft.detectedAt,
+      tankerLocation: "",
+      drainLocation: "",
+      rawText: [draft.address, draft.reason, draft.status].filter(Boolean).join(" | "),
+      rawCells: [],
+      sourceUrl: "",
+      active: true,
+      firstSeenAt: now,
+      lastSeenAt: now,
+      sourceKind: "community",
+      verificationStatus: "unverified",
+      submittedByUsername: session.username,
+    }, ...current]);
+  };
+
+  const updateIncident = async (incidentId: string, draft: IncidentDraft) => {
+    if (session?.role !== "admin") throw new Error("Este necesar un cont de administrator.");
+    setDemoIncidents((current) => current.map((incident) => (incident._id || incident.sourceId) === incidentId ? {
+      ...incident,
+      ...draft,
+      street: draft.address,
+      house: "",
+      manuallyEdited: true,
+      updatedAt: Date.now(),
+      updatedByUsername: session.username,
+    } : incident));
+  };
+
+  const removeIncident = async (incidentId: string) => {
+    if (session?.role !== "admin") throw new Error("Este necesar un cont de administrator.");
+    setDemoIncidents((current) => current.filter((incident) => (incident._id || incident.sourceId) !== incidentId));
+  };
+
   return (
     <Dashboard
-      incidents={mockIncidents}
+      incidents={demoIncidents}
       summary={summary}
       session={session}
       connected={false}
@@ -328,6 +402,9 @@ function DemoApp() {
       onSaveAddress={saveAddress}
       onRemoveAddress={removeAddress}
       onAddComment={addComment}
+      onCreateIncident={createIncident}
+      onUpdateIncident={updateIncident}
+      onRemoveIncident={removeIncident}
     />
   );
 }
@@ -346,6 +423,9 @@ function Dashboard({
   onSaveAddress,
   onRemoveAddress,
   onAddComment,
+  onCreateIncident,
+  onUpdateIncident,
+  onRemoveIncident,
 }: {
   incidents: StoredIncident[];
   summary: Summary;
@@ -360,6 +440,9 @@ function Dashboard({
   onSaveAddress: (address: string, location: GeoPoint) => Promise<void>;
   onRemoveAddress: (addressId: string) => Promise<void>;
   onAddComment: (incidentId: string, body: string) => Promise<void>;
+  onCreateIncident: (draft: IncidentDraft) => Promise<void>;
+  onUpdateIncident: (incidentId: string, draft: IncidentDraft) => Promise<void>;
+  onRemoveIncident: (incidentId: string) => Promise<void>;
 }) {
   const [address, setAddress] = useState("");
   const [committedAddress, setCommittedAddress] = useState("");
@@ -376,6 +459,7 @@ function Dashboard({
   const [radiusMeters, setRadiusMeters] = useState(1_000);
   const [savingAddress, setSavingAddress] = useState(false);
   const [saveMessage, setSaveMessage] = useState("");
+  const [incidentEditor, setIncidentEditor] = useState<{ mode: "create" } | { mode: "edit"; incident: StoredIncident } | null>(null);
   const searchRef = useRef<HTMLFormElement>(null);
   const locationRequestRef = useRef(0);
 
@@ -649,7 +733,14 @@ function Dashboard({
         <section className="incidents-section" id="incidents">
           <div className="section-heading">
             <div><span className="section-kicker">Situația curentă</span><h2>Toate deconectările</h2></div>
-            <label className="sector-filter"><Filter size={16} /><select value={activeSector} onChange={(event) => setActiveSector(event.target.value)}><option value="all">Toate sectoarele</option>{sectors.map((sector) => <option key={sector}>{sector}</option>)}</select><ChevronDown size={15} /></label>
+            <div className="incident-heading-actions">
+              <button
+                className="report-incident-button"
+                type="button"
+                onClick={() => session ? setIncidentEditor({ mode: "create" }) : setAuthOpen(true)}
+              ><PlusCircle size={16} /> Raportează o deconectare</button>
+              <label className="sector-filter"><Filter size={16} /><select value={activeSector} onChange={(event) => setActiveSector(event.target.value)}><option value="all">Toate sectoarele</option>{sectors.map((sector) => <option key={sector}>{sector}</option>)}</select><ChevronDown size={15} /></label>
+            </div>
           </div>
           <div className="category-tabs" role="tablist">
             <button className={activeCategory === "all" ? "active" : ""} onClick={() => setActiveCategory("all")} type="button">Toate <span>{summary.total}</span></button>
@@ -660,7 +751,16 @@ function Dashboard({
             ))}
           </div>
           {filtered.length > 0 ? (
-            <div className="incident-grid">{filtered.map((incident) => <IncidentCard key={incident.sourceId} incident={incident} comments={commentsBySource.get(incident.sourceId) ?? []} session={session} onAddComment={onAddComment} onRequestLogin={() => setAuthOpen(true)} />)}</div>
+            <div className="incident-grid">{filtered.map((incident) => <IncidentCard
+              key={incident.sourceId}
+              incident={incident}
+              comments={commentsBySource.get(incident.sourceId) ?? []}
+              session={session}
+              onAddComment={onAddComment}
+              onRequestLogin={() => setAuthOpen(true)}
+              onEditIncident={(selected) => setIncidentEditor({ mode: "edit", incident: selected })}
+              onDeleteIncident={onRemoveIncident}
+            />)}</div>
           ) : (
             <div className="empty-state"><Search size={28} /><h3>Nu sunt cazuri în această selecție</h3><p>Schimbă categoria sau sectorul pentru a vedea alte înregistrări.</p></div>
           )}
@@ -678,6 +778,19 @@ function Dashboard({
           onModeChange={setAuthMode}
           onClose={() => setAuthOpen(false)}
           onAuthenticate={async (mode, username, password) => { await onAuthenticate(mode, username, password); setAuthOpen(false); }}
+        />
+      )}
+      {incidentEditor && session && (
+        <IncidentEditorModal
+          mode={incidentEditor.mode}
+          incident={incidentEditor.mode === "edit" ? incidentEditor.incident : undefined}
+          isAdmin={session.role === "admin"}
+          onClose={() => setIncidentEditor(null)}
+          onSubmit={async (draft) => {
+            if (incidentEditor.mode === "edit") await onUpdateIncident(incidentEditor.incident._id || incidentEditor.incident.sourceId, draft);
+            else await onCreateIncident(draft);
+            setIncidentEditor(null);
+          }}
         />
       )}
     </div>
@@ -766,6 +879,8 @@ function IncidentCard({
   session,
   onAddComment,
   onRequestLogin,
+  onEditIncident,
+  onDeleteIncident,
 }: {
   incident: StoredIncident;
   compact?: boolean;
@@ -775,6 +890,8 @@ function IncidentCard({
   session?: Session | null;
   onAddComment?: (incidentId: string, body: string) => Promise<void>;
   onRequestLogin?: () => void;
+  onEditIncident?: (incident: StoredIncident) => void;
+  onDeleteIncident?: (incidentId: string) => Promise<void>;
 }) {
   const Icon = incidentIcon(incident.category);
   const timing = incident.reconnectAt || incident.disconnectedAt || incident.detectedAt || incident.publishedAt;
@@ -782,6 +899,10 @@ function IncidentCard({
   const [commentBody, setCommentBody] = useState("");
   const [commentBusy, setCommentBusy] = useState(false);
   const [commentError, setCommentError] = useState("");
+  const [deleteConfirm, setDeleteConfirm] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  const isUnverified = incident.verificationStatus === "unverified" || (incident.sourceKind === "community" && !incident.verificationStatus);
 
   const submitComment = async (event: FormEvent) => {
     event.preventDefault();
@@ -799,13 +920,49 @@ function IncidentCard({
     }
   };
 
+  const deleteIncident = async () => {
+    if (!onDeleteIncident) return;
+    setDeleteBusy(true);
+    setDeleteError("");
+    try {
+      await onDeleteIncident(incident._id || incident.sourceId);
+    } catch (error) {
+      setDeleteError(error instanceof Error ? error.message : "Sistarea nu a putut fi ștearsă.");
+      setDeleteBusy(false);
+    }
+  };
+
   return (
     <article id={`incident-${incident.sourceId}`} className={`incident-card tone-${categoryTone(incident.category)} ${compact ? "compact" : ""}`}>
-      <div className="incident-top"><span className="category-icon"><Icon size={18} /></span><span className="category-name">{CATEGORY_LABELS[incident.category]}</span>{distance !== undefined && <span className="distance-badge">{formatDistance(distance)}</span>}{matchLevel && <span className="match-badge">{matchLevel === "exact" ? "Adresă" : matchLevel === "street" ? "Stradă" : "Sector"}</span>}{incident.ticketNumber && <span className="ticket">#{incident.ticketNumber}</span>}</div>
+      <div className="incident-top">
+        <span className="category-icon"><Icon size={18} /></span>
+        <span className="category-name">{CATEGORY_LABELS[incident.category]}</span>
+        {isUnverified && <span className="verification-badge unverified"><ShieldAlert size={11} /> Neverificată</span>}
+        {incident.sourceKind === "community" && !isUnverified && <span className="verification-badge verified"><ShieldCheck size={11} /> Verificată</span>}
+        {distance !== undefined && <span className="distance-badge">{formatDistance(distance)}</span>}
+        {matchLevel && <span className="match-badge">{matchLevel === "exact" ? "Adresă" : matchLevel === "street" ? "Stradă" : "Sector"}</span>}
+        {incident.ticketNumber && <span className="ticket">#{incident.ticketNumber}</span>}
+        {session?.role === "admin" && onEditIncident && onDeleteIncident && (
+          <span className="incident-admin-actions">
+            <button type="button" onClick={() => onEditIncident(incident)} aria-label={`Modifică ${incident.address}`}><Pencil size={13} /></button>
+            <button className="danger" type="button" onClick={() => setDeleteConfirm(true)} aria-label={`Șterge ${incident.address}`}><Trash2 size={13} /></button>
+          </span>
+        )}
+      </div>
+      {deleteConfirm && (
+        <div className="delete-confirm">
+          <span>Ștergi definitiv această sistare?</span>
+          <button type="button" onClick={() => void deleteIncident()} disabled={deleteBusy}>{deleteBusy ? "Se șterge…" : "Da, șterge"}</button>
+          <button type="button" onClick={() => setDeleteConfirm(false)} disabled={deleteBusy}>Anulează</button>
+          {deleteError && <small>{deleteError}</small>}
+        </div>
+      )}
       <h3><MapPin size={17} /> {incident.address || incident.sector || "Adresă nespecificată"}</h3>
       <p className="reason">{incident.reason || incident.rawText || "Detalii indisponibile"}</p>
+      {incident.status && <div className="incident-status"><span>Stare</span> {incident.status}</div>}
       {incident.affectedStreets.length > 0 && <p className="affected"><strong>Străzi afectate:</strong> {incident.affectedStreets.slice(0, 4).join(", ")}{incident.affectedStreets.length > 4 ? "…" : ""}</p>}
       <div className="incident-meta"><span><Building2 size={14} /> {incident.sector || "Sector nespecificat"}</span><span><Clock3 size={14} /> {timing || "Ora nu este indicată"}</span></div>
+      {incident.sourceKind === "community" && <div className="community-source"><CircleUserRound size={12} /> Raportată de {incident.submittedByUsername || "un utilizator"}</div>}
       <div className="incident-comments">
         <button type="button" className="comments-toggle" onClick={() => setCommentsOpen((open) => !open)} aria-expanded={commentsOpen}>
           <MessageCircle size={14} /> Comentarii <span>{comments.length}</span>
@@ -831,6 +988,90 @@ function IncidentCard({
         )}
       </div>
     </article>
+  );
+}
+
+function IncidentEditorModal({
+  mode,
+  incident,
+  isAdmin,
+  onClose,
+  onSubmit,
+}: {
+  mode: "create" | "edit";
+  incident?: StoredIncident;
+  isAdmin: boolean;
+  onClose: () => void;
+  onSubmit: (draft: IncidentDraft) => Promise<void>;
+}) {
+  const [category, setCategory] = useState<IncidentCategory>(incident?.category ?? "water_interruption");
+  const [ticketNumber, setTicketNumber] = useState(incident?.ticketNumber ?? "");
+  const [address, setAddress] = useState(incident?.address ?? "");
+  const [sector, setSector] = useState(incident?.sector ?? "");
+  const [reason, setReason] = useState(incident?.reason ?? "");
+  const [status, setStatus] = useState(incident?.status ?? (mode === "create" ? "Raportată de utilizator" : ""));
+  const [detectedAt, setDetectedAt] = useState(incident?.detectedAt ?? "");
+  const [disconnectedAt, setDisconnectedAt] = useState(incident?.disconnectedAt ?? "");
+  const [reconnectAt, setReconnectAt] = useState(incident?.reconnectAt ?? "");
+  const [affectedStreets, setAffectedStreets] = useState((incident?.affectedStreets ?? []).join("\n"));
+  const [verificationStatus, setVerificationStatus] = useState<"verified" | "unverified">(
+    incident?.verificationStatus ?? (incident?.sourceKind === "community" ? "unverified" : "verified"),
+  );
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      await onSubmit({
+        category,
+        ticketNumber,
+        address,
+        sector,
+        reason,
+        status,
+        detectedAt,
+        disconnectedAt,
+        reconnectAt,
+        affectedStreets: affectedStreets.split(/\r?\n/).map((street) => street.trim()).filter(Boolean),
+        verificationStatus: mode === "create" ? "unverified" : verificationStatus,
+      });
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Sistarea nu a putut fi salvată.");
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
+      <section className="incident-editor-modal" role="dialog" aria-modal="true" aria-labelledby="incident-editor-title">
+        <button className="modal-close" type="button" onClick={onClose} disabled={busy} aria-label="Închide"><X size={19} /></button>
+        <div className="modal-symbol report"><PlusCircle size={25} /></div>
+        <span className="section-kicker">{mode === "create" ? "Sesizare comunitară" : "Administrare sistare"}</span>
+        <h2 id="incident-editor-title">{mode === "create" ? "Raportează o deconectare" : "Modifică deconectarea"}</h2>
+        <p>{mode === "create" ? "Sesizarea va apărea public cu marcajul «Neverificată»." : "Modificările administrative sunt păstrate și după sincronizarea ACC."}</p>
+        <form onSubmit={submit}>
+          <div className="editor-grid">
+            <label>Tipul sistării<select value={category} onChange={(event) => setCategory(event.target.value as IncidentCategory)}>{INCIDENT_CATEGORIES.map((item) => <option value={item} key={item}>{CATEGORY_LABELS[item]}</option>)}</select></label>
+            <label>Sector / localitate<input value={sector} onChange={(event) => setSector(event.target.value)} maxLength={100} placeholder="Ex: Rîșcani" /></label>
+            <label className="editor-wide">Adresa afectată<input value={address} onChange={(event) => setAddress(event.target.value)} maxLength={180} placeholder="Ex: str. Albișoara 86/3" required /></label>
+            <label className="editor-wide">Detalii<textarea value={reason} onChange={(event) => setReason(event.target.value)} maxLength={500} placeholder="Descrie lipsa apei, avaria sau lucrările observate" required /></label>
+            <label>Stare<input value={status} onChange={(event) => setStatus(event.target.value)} maxLength={120} placeholder="Ex: În desfășurare" /></label>
+            <label>Număr tichet<input value={ticketNumber} onChange={(event) => setTicketNumber(event.target.value)} maxLength={40} placeholder="Opțional" /></label>
+            <label>Detectată / publicată<input value={detectedAt} onChange={(event) => setDetectedAt(event.target.value)} maxLength={80} placeholder="Ex: 22.08.2026 14:30" /></label>
+            <label>Deconectare<input value={disconnectedAt} onChange={(event) => setDisconnectedAt(event.target.value)} maxLength={80} placeholder="Data sau intervalul" /></label>
+            <label>Reconectare estimată<input value={reconnectAt} onChange={(event) => setReconnectAt(event.target.value)} maxLength={80} placeholder="Data sau ora estimată" /></label>
+            {mode === "edit" && isAdmin && <label>Verificare<select value={verificationStatus} onChange={(event) => setVerificationStatus(event.target.value as "verified" | "unverified")}><option value="unverified">Neverificată</option><option value="verified">Verificată de admin</option></select></label>}
+            <label className="editor-wide">Alte străzi afectate<textarea value={affectedStreets} onChange={(event) => setAffectedStreets(event.target.value)} placeholder="Câte o stradă pe fiecare rând" /></label>
+          </div>
+          {mode === "create" && <div className="unverified-notice"><ShieldAlert size={16} /> Informația provine de la un utilizator și trebuie confirmată de un administrator.</div>}
+          {error && <div className="auth-error"><AlertTriangle size={15} /> {error}</div>}
+          <div className="editor-actions"><button type="button" onClick={onClose} disabled={busy}>Anulează</button><button className="primary" type="submit" disabled={busy}>{busy ? <RefreshCw className="spin" size={16} /> : mode === "create" ? <PlusCircle size={16} /> : <Check size={16} />}{busy ? "Se salvează…" : mode === "create" ? "Publică neverificată" : "Salvează modificările"}</button></div>
+        </form>
+      </section>
+    </div>
   );
 }
 

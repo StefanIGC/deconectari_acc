@@ -11,8 +11,21 @@ export const ACC_FETCH_HEADERS = {
   "User-Agent": "ApaAproape/1.2 (+https://apa-aproape.stefanchiciuc.workers.dev)",
 } as const;
 
+function identityText(value: unknown): string {
+  return compactText(value)
+    .toLocaleLowerCase("ro")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[șş]/g, "s")
+    .replace(/[țţ]/g, "t")
+    .replace(/[îâ]/g, "i")
+    .replace(/[^a-z0-9/ -]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function sourceId(parts: string[]): string {
-  return createHash("sha256").update(parts.map(compactText).join("||")).digest("hex");
+  return createHash("sha256").update(parts.map(identityText).join("||")).digest("hex");
 }
 
 function splitAffectedStreets(value: string): string[] {

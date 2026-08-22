@@ -26,12 +26,15 @@ function escapeHtml(value: string): string {
 
 function popup(incident: StoredIncident): string {
   const locationNote = incident.geocodeQuality === "approximate" ? "Poziție aproximativă" : "Poziție localizată";
+  const verificationNote = incident.verificationStatus === "unverified" || (incident.sourceKind === "community" && !incident.verificationStatus)
+    ? " · Neverificată"
+    : "";
   return `
     <div class="map-popup">
       <span>${escapeHtml(CATEGORY_LABELS[incident.category])}</span>
       <strong>${escapeHtml(incident.address || incident.sector || "Adresă nespecificată")}</strong>
       <p>${escapeHtml(incident.reason || "Detalii indisponibile")}</p>
-      <small>${escapeHtml(locationNote)}</small>
+      <small>${escapeHtml(`${locationNote}${verificationNote}`)}</small>
       <a href="#incident-${escapeHtml(incident.sourceId)}">Vezi detaliile</a>
     </div>`;
 }

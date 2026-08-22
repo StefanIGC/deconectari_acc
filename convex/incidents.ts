@@ -43,15 +43,28 @@ export const replaceSnapshot = internalMutation({
     const now = Date.now();
     const current = await ctx.db.query("incidents").collect();
     const currentBySourceId = new Map(current.map((incident) => [incident.sourceId, incident]));
-    const incomingIds = new Set(args.incidents.map((incident: ParsedIncident) => incident.sourceId));
+    const tombstones = await ctx.db.query("incidentTombstones").collect();
+    const deletedSourceIds = new Set(tombstones.map((tombstone) => tombstone.sourceId));
+    const visibleIncoming = (args.incidents as ParsedIncident[]).filter((incident) => !deletedSourceIds.has(incident.sourceId));
+    const incomingIds = new Set(visibleIncoming.map((incident) => incident.sourceId));
     let inserted = 0;
     let updated = 0;
     let deactivated = 0;
 
-    for (const incident of args.incidents as ParsedIncident[]) {
+    for (const incident of visibleIncoming) {
       const existing = currentBySourceId.get(incident.sourceId);
       if (existing) {
-        await ctx.db.patch(existing._id, { ...incident, active: true, lastSeenAt: now });
+        if (existing.manuallyEdited) {
+          await ctx.db.patch(existing._id, { active: true, lastSeenAt: now, sourceKind: "acc" });
+        } else {
+          await ctx.db.patch(existing._id, {
+            ...incident,
+            active: true,
+            lastSeenAt: now,
+            sourceKind: "acc",
+            verificationStatus: "verified",
+          });
+        }
         updated += 1;
       } else {
         await ctx.db.insert("incidents", {
@@ -59,13 +72,15 @@ export const replaceSnapshot = internalMutation({
           active: true,
           firstSeenAt: now,
           lastSeenAt: now,
+          sourceKind: "acc",
+          verificationStatus: "verified",
         });
         inserted += 1;
       }
     }
 
     for (const incident of current) {
-      if (incident.active && !incomingIds.has(incident.sourceId)) {
+      if (incident.active && incident.sourceKind !== "community" && !incomingIds.has(incident.sourceId)) {
         await ctx.db.patch(incident._id, { active: false });
         deactivated += 1;
       }
@@ -154,4 +169,3 @@ export const matches = query({
   args: { address: v.string() },
   handler: async (ctx, args) => matchIncidents(await activeIncidents(ctx), args.address).slice(0, 50),
 });
-

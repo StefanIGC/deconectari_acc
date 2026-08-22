@@ -13,6 +13,8 @@ permite verificarea unei adrese cu autocomplete și potrivire tolerantă la diac
 - coordonatele aproximative sunt grupate pe sector și excluse din calculul razei;
 - utilizatorii autentificați pot salva până la 10 adrese și le pot replasa instant pe hartă;
 - comentarii publice pe fiecare caz, cu scriere disponibilă doar utilizatorilor autentificați;
+- utilizatorii autentificați pot raporta sistări comunitare, afișate public ca `Neverificate`;
+- administratorul poate modifica, verifica sau șterge orice sistare, iar deciziile sunt păstrate după refresh-ul ACC;
 - coordonatele incidentelor sunt geocodate o singură dată și păstrate în Convex;
 - actualizare automată zilnic la `03:17 UTC` prin Convex cron;
 - actualizare manuală disponibilă doar administratorului;

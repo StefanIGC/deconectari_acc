@@ -71,10 +71,28 @@ describe("parseAccDisconnections", () => {
     expect(original?.reason).not.toBe(updated?.reason);
   });
 
+  it("keeps IDs stable when ACC alternates diacritics", () => {
+    const withDiacritics = parseAccDisconnections(fixture).find((record) => record.ticketNumber === "28097");
+    const withoutDiacritics = parseAccDisconnections(fixture.replaceAll("Armenească", "Armeneasca")).find(
+      (record) => record.ticketNumber === "28097",
+    );
+
+    expect(withDiacritics?.sourceId).toBe(withoutDiacritics?.sourceId);
+  });
+
   it("does not merge the same ticket number reported at different addresses", () => {
     const duplicateRow = '<tr><td>În lucru</td><td>28097</td><td>str. Test</td><td>10</td><td>Altă avarie</td><td>21.08.2026</td><td></td><td></td><td></td><td></td><td></td></tr>';
     const withDuplicate = fixture.replace("</tbody></table>\n</section>\n<section id=\"descriptionDisconnection\" data-id=\"4\">", `${duplicateRow}</tbody></table>\n</section>\n<section id=\"descriptionDisconnection\" data-id=\"4\">`);
     const records = parseAccDisconnections(withDuplicate).filter((record) => record.ticketNumber === "28097");
+
+    expect(records).toHaveLength(2);
+    expect(new Set(records.map((record) => record.sourceId)).size).toBe(2);
+  });
+
+  it("preserves distinct ACC rows that differ by a street qualifier", () => {
+    const duplicateRow = '<tr><td>În lucru</td><td>28097</td><td>Armenească</td><td>26</td><td>Scurgere de sub asfalt</td><td>21.08.2026</td><td></td><td></td><td></td><td></td><td></td></tr>';
+    const withSecondSourceRow = fixture.replace("</tbody></table>\n</section>\n<section id=\"descriptionDisconnection\" data-id=\"4\">", `${duplicateRow}</tbody></table>\n</section>\n<section id=\"descriptionDisconnection\" data-id=\"4\">`);
+    const records = parseAccDisconnections(withSecondSourceRow).filter((record) => record.ticketNumber === "28097");
 
     expect(records).toHaveLength(2);
     expect(new Set(records.map((record) => record.sourceId)).size).toBe(2);

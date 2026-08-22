@@ -6,6 +6,22 @@ export const INCIDENT_CATEGORIES = [
 ] as const;
 
 export type IncidentCategory = (typeof INCIDENT_CATEGORIES)[number];
+export type IncidentSourceKind = "acc" | "community";
+export type IncidentVerification = "verified" | "unverified";
+
+export type IncidentDraft = {
+  category: IncidentCategory;
+  ticketNumber: string;
+  sector: string;
+  address: string;
+  reason: string;
+  status: string;
+  detectedAt: string;
+  disconnectedAt: string;
+  reconnectAt: string;
+  affectedStreets: string[];
+  verificationStatus?: IncidentVerification;
+};
 
 export type ParsedIncident = {
   sourceId: string;
@@ -38,6 +54,14 @@ export type StoredIncident = ParsedIncident & {
   longitude?: number;
   geocodeQuality?: "exact" | "approximate";
   geocodeDisplayName?: string;
+  sourceKind?: IncidentSourceKind;
+  verificationStatus?: IncidentVerification;
+  submittedBy?: string;
+  submittedByUsername?: string;
+  manuallyEdited?: boolean;
+  updatedAt?: number;
+  updatedBy?: string;
+  updatedByUsername?: string;
 };
 
 export const CATEGORY_LABELS: Record<IncidentCategory, string> = {
