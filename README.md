@@ -22,7 +22,7 @@ permite localizarea directă a unei adrese pe hartă și verificarea geografică
 - utilizatorii autentificați pot raporta sistări comunitare, afișate public ca `Neverificate`;
 - administratorul poate modifica, verifica sau șterge orice sistare, iar deciziile sunt păstrate după refresh-ul ACC;
 - coordonatele incidentelor sunt geocodate o singură dată și păstrate în Convex;
-- actualizare automată zilnic la `03:17 UTC` prin Convex cron;
+- actualizare automată zilnic la `03:17 UTC` prin Convex cron, cu trei încercări remote și verificare de siguranță la fiecare două ore;
 - actualizare manuală disponibilă doar administratorului;
 - conturi de utilizator cu parole bcrypt și sesiuni de 30 de zile;
 - cont administrator inițial `admin / admin` creat la prima autentificare;

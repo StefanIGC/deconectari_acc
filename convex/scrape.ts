@@ -4,6 +4,7 @@ import { v } from "convex/values";
 import { action, internalAction } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { ACC_DISCONNECTIONS_URL, ACC_FETCH_HEADERS, parseAccDisconnections } from "../shared/accParser";
+import { remoteRetryDelayMs, shouldRefreshRemotely } from "../shared/refreshPolicy";
 import { requireAdminSession } from "./lib/session";
 
 type RefreshResult = {
@@ -13,6 +14,14 @@ type RefreshResult = {
   deactivated: number;
   completedAt: number;
 };
+
+type FreshnessResult = {
+  refreshed: boolean;
+  latestSuccessAt: number | null;
+  result?: RefreshResult;
+};
+
+const MAX_REMOTE_ATTEMPTS = 3;
 
 async function fetchSnapshot() {
   const controller = new AbortController();
@@ -63,6 +72,22 @@ async function refresh(
   }
 }
 
+async function refreshRemotely(ctx: any, attempt: number): Promise<RefreshResult> {
+  try {
+    return await refresh(ctx, "scheduled");
+  } catch (error) {
+    const nextAttempt = Math.max(0, Math.floor(attempt)) + 1;
+    if (nextAttempt < MAX_REMOTE_ATTEMPTS) {
+      await ctx.scheduler.runAfter(
+        remoteRetryDelayMs(nextAttempt),
+        internal.scrape.retryScheduledRefresh,
+        { attempt: nextAttempt },
+      );
+    }
+    throw error;
+  }
+}
+
 export const refreshNow = action({
   args: { sessionToken: v.string() },
   handler: async (ctx, args): Promise<RefreshResult> => {
@@ -73,5 +98,25 @@ export const refreshNow = action({
 
 export const scheduledRefresh = internalAction({
   args: {},
-  handler: async (ctx): Promise<RefreshResult> => refresh(ctx, "scheduled"),
+  handler: async (ctx): Promise<RefreshResult> => refreshRemotely(ctx, 0),
+});
+
+export const retryScheduledRefresh = internalAction({
+  args: { attempt: v.number() },
+  handler: async (ctx, args): Promise<RefreshResult> => refreshRemotely(ctx, args.attempt),
+});
+
+export const ensureFresh = internalAction({
+  args: {},
+  handler: async (ctx): Promise<FreshnessResult> => {
+    const latestSuccessAt: number | null = await ctx.runQuery(
+      internal.geocodingDb.latestSuccessfulSnapshotAt,
+      {},
+    );
+    if (!shouldRefreshRemotely(latestSuccessAt)) {
+      return { refreshed: false, latestSuccessAt };
+    }
+    const result = await refreshRemotely(ctx, 0);
+    return { refreshed: true, latestSuccessAt: result.completedAt, result };
+  },
 });
