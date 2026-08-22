@@ -3,6 +3,7 @@ import type { StoredIncident } from "../shared/incident";
 import {
   canonicalStreet,
   canonicalHouse,
+  hasRecognizableStreet,
   incidentGeocodingParts,
   incidentGeocodingQueries,
   intersectionStreets,
@@ -35,6 +36,13 @@ const incident = (street: string, house = "", sector = "Centru"): StoredIncident
 });
 
 describe("ACC address normalization", () => {
+  it("recognizes real street labels but rejects placeholder and locality-only values", () => {
+    expect(hasRecognizableStreet({ street: "str. Sfinta Vineri", address: "str. Sfinta Vineri 15/9" })).toBe(true);
+    expect(hasRecognizableStreet({ street: "Ghid.St.Cel Mare", address: "Ghid.St.Cel Mare F/N" })).toBe(true);
+    expect(hasRecognizableStreet({ street: "str. Fara nume", address: "str. Fara nume" })).toBe(false);
+    expect(hasRecognizableStreet({ street: "or. Stauceni", address: "or. Stauceni, sat. Goianul Nou" })).toBe(false);
+  });
+
   it("expands common ACC abbreviations and legacy spellings", () => {
     expect(canonicalStreet("str. Sfîntul Nicolai")).toBe("Strada Sfântul Nicolae");
     expect(canonicalStreet("str. Vlaicu Pîrcalab")).toBe("Strada Vlaicu Pârcălab");

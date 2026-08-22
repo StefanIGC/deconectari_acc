@@ -916,7 +916,7 @@ function Dashboard({
             pickMode={mapPickerActive}
             onPickLocation={(latitude, longitude) => void choosePointOnMap(latitude, longitude)}
           />
-          <p className="map-note"><MapIcon size={15} /> Grupurile gri indică zone fără coordonate precise și nu sunt incluse în calculul razei. Marcajele colorate sunt localizate după adresă.</p>
+          <p className="map-note"><MapIcon size={15} /> Orice stradă identificabilă este afișată individual. Conturul întrerupt indică o poziție aproximativă; grupurile gri rămân doar pentru cazurile fără o stradă recunoscută.</p>
         </section>
 
         <section className="metrics" aria-label="Rezumat date">

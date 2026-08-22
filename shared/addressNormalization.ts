@@ -53,6 +53,14 @@ export function isPlaceholderStreet(value: string): boolean {
   return !street || /^(?:Strada\s+)?(?:F[ăa]r[ăa]\s+nume|F\s*\/\s*N)$/i.test(street);
 }
 
+export function hasRecognizableStreet(
+  incident: Pick<StoredIncident, "address" | "street">,
+): boolean {
+  const value = compactText(`${incident.street} ${incident.address}`);
+  if (!value || isPlaceholderStreet(incident.street || incident.address)) return false;
+  return /(?:^|[\s,./])(?:str(?:ada|adela)?|bd|bulevardul|[șşs]os(?:eaua)?|st)(?:\.|\s)/i.test(value);
+}
+
 export type IncidentGeocodingParts = { street: string; house: string; city: string };
 
 function streetWithPrefix(value: string): string {
