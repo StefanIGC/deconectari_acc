@@ -1,6 +1,8 @@
 import { v } from "convex/values";
 import { query, internalMutation } from "./_generated/server";
 import { CATEGORY_LABELS, INCIDENT_CATEGORIES, type ParsedIncident, type StoredIncident } from "../shared/incident";
+import { incidentServiceDate, localDateKey, shouldBeCurrent } from "../shared/incidentTime";
+import { normalizeText } from "../shared/text";
 
 const categoryValidator = v.union(
   v.literal("planned_notice"),
@@ -40,6 +42,7 @@ export const replaceSnapshot = internalMutation({
   },
   handler: async (ctx, args) => {
     const now = Date.now();
+    const today = localDateKey(args.startedAt);
     const current = await ctx.db.query("incidents").collect();
     const currentBySourceId = new Map(current.map((incident) => [incident.sourceId, incident]));
     const tombstones = await ctx.db.query("incidentTombstones").collect();
@@ -52,23 +55,31 @@ export const replaceSnapshot = internalMutation({
 
     for (const incident of visibleIncoming) {
       const existing = currentBySourceId.get(incident.sourceId);
+      const incomingActive = shouldBeCurrent({
+        ...incident,
+        active: true,
+        firstSeenAt: existing?.firstSeenAt ?? now,
+        lastSeenAt: now,
+      }, today);
+      const active = existing?.manuallyEdited ? shouldBeCurrent(existing as StoredIncident, today) : incomingActive;
       if (existing) {
         if (existing.manuallyEdited) {
-          await ctx.db.patch(existing._id, { active: true, lastSeenAt: now, sourceKind: "acc" });
+          await ctx.db.patch(existing._id, { active, lastSeenAt: now, sourceKind: "acc" });
         } else {
           await ctx.db.patch(existing._id, {
             ...incident,
-            active: true,
+            active,
             lastSeenAt: now,
             sourceKind: "acc",
             verificationStatus: "verified",
           });
         }
+        if (existing.active && !active) deactivated += 1;
         updated += 1;
       } else {
         await ctx.db.insert("incidents", {
           ...incident,
-          active: true,
+          active,
           firstSeenAt: now,
           lastSeenAt: now,
           sourceKind: "acc",
@@ -80,6 +91,7 @@ export const replaceSnapshot = internalMutation({
 
     for (const incident of current) {
       if (incident.active && incident.sourceKind !== "community" && !incomingIds.has(incident.sourceId)) {
+        if (incident.category === "planned_notice" && shouldBeCurrent(incident as StoredIncident, today)) continue;
         await ctx.db.patch(incident._id, { active: false });
         deactivated += 1;
       }
@@ -139,6 +151,27 @@ export const list = query({
     if (args.category) incidents = incidents.filter((incident) => incident.category === args.category);
     if (args.sector) incidents = incidents.filter((incident) => incident.sector === args.sector);
     return incidents.sort((a, b) => b.lastSeenAt - a.lastSeenAt);
+  },
+});
+
+export const listAll = query({
+  args: {},
+  handler: async (ctx) => {
+    const incidents = (await ctx.db.query("incidents").collect()) as StoredIncident[];
+    const unique = new Map<string, StoredIncident>();
+    for (const incident of incidents) {
+      const logicalKey = [
+        incident.category,
+        normalizeText(incident.ticketNumber),
+        normalizeText(incident.address),
+        incidentServiceDate(incident) ?? "fara-data",
+      ].join("|");
+      const existing = unique.get(logicalKey);
+      if (!existing || (incident.active && !existing.active) || (incident.active === existing.active && incident.lastSeenAt > existing.lastSeenAt)) {
+        unique.set(logicalKey, incident);
+      }
+    }
+    return [...unique.values()].sort((a, b) => b.lastSeenAt - a.lastSeenAt);
   },
 });
 

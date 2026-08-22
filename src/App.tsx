@@ -7,6 +7,7 @@ import {
   BookmarkPlus,
   Building2,
   CalendarClock,
+  CalendarDays,
   Check,
   ChevronDown,
   CircleUserRound,
@@ -30,6 +31,7 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  History,
   UserPlus,
   Waves,
   X,
@@ -38,6 +40,7 @@ import { api } from "../convex/_generated/api";
 import type { IncidentComment, SavedAddress } from "../shared/community";
 import { formatDistance, incidentsWithinRadius, nearbyAddressSuggestions, type GeoPoint, type NearbyIncident } from "../shared/geo";
 import { CATEGORY_LABELS, INCIDENT_CATEGORIES, type IncidentCategory, type IncidentDraft, type StoredIncident } from "../shared/incident";
+import { formatServiceDate, incidentPeriod, incidentServiceDate, localDateKey } from "../shared/incidentTime";
 import { normalizeText } from "../shared/text";
 import { IncidentMap } from "./IncidentMap";
 import { mockIncidents } from "./mockData";
@@ -62,6 +65,7 @@ type Summary = {
 };
 
 type AuthMode = "login" | "register";
+type ViewMode = "current" | "history";
 type LocationResolver = (address: string) => Promise<GeoPoint | null>;
 
 const SESSION_KEY = "apa-aproape-session";
@@ -126,7 +130,7 @@ export default function App({ connected }: { connected: boolean }) {
 }
 
 function ConnectedApp() {
-  const incidents = (useQuery(api.incidents.list, {}) ?? []) as StoredIncident[];
+  const incidents = (useQuery(api.incidents.listAll, {}) ?? []) as StoredIncident[];
   const summary = (useQuery(api.incidents.summary, {}) ?? null) as Summary | null;
   const loginAction = useAction(api.auth.login);
   const registerAction = useAction(api.auth.register);
@@ -450,6 +454,7 @@ function Dashboard({
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
   const [activeCategory, setActiveCategory] = useState<IncidentCategory | "all">("all");
   const [activeSector, setActiveSector] = useState("all");
+  const [viewMode, setViewMode] = useState<ViewMode>("current");
   const [authOpen, setAuthOpen] = useState(false);
   const [authMode, setAuthMode] = useState<AuthMode>("login");
   const [refreshing, setRefreshing] = useState(false);
@@ -464,9 +469,34 @@ function Dashboard({
   const searchRef = useRef<HTMLFormElement>(null);
   const locationRequestRef = useRef(0);
 
+  const today = useMemo(() => localDateKey(), []);
+  const { currentIncidents, historicalIncidents } = useMemo(() => {
+    const current: StoredIncident[] = [];
+    const history: StoredIncident[] = [];
+    for (const incident of incidents) {
+      const period = incidentPeriod(incident, today);
+      if (period === "upcoming" || (period === "current" && incident.active)) current.push(incident);
+      else history.push(incident);
+    }
+    current.sort((a, b) => {
+      const rank = (incident: StoredIncident) => {
+        const period = incidentPeriod(incident, today);
+        if (period === "upcoming") return 2;
+        return incidentServiceDate(incident) === today ? 0 : 1;
+      };
+      return rank(a) - rank(b) || b.lastSeenAt - a.lastSeenAt;
+    });
+    history.sort((a, b) => {
+      const byDate = (incidentServiceDate(b) ?? "").localeCompare(incidentServiceDate(a) ?? "");
+      return byDate || b.lastSeenAt - a.lastSeenAt;
+    });
+    return { currentIncidents: current, historicalIncidents: history };
+  }, [incidents, today]);
+  const viewIncidents = viewMode === "current" ? currentIncidents : historicalIncidents;
+  const viewSummary = useMemo(() => ({ ...buildSummary(viewIncidents), latestRun: summary.latestRun }), [summary.latestRun, viewIncidents]);
   const geographicMatches = useMemo(
-    () => (selectedLocation ? incidentsWithinRadius(incidents, selectedLocation, radiusMeters) : []),
-    [incidents, radiusMeters, selectedLocation],
+    () => (selectedLocation ? incidentsWithinRadius(currentIncidents, selectedLocation, radiusMeters) : []),
+    [currentIncidents, radiusMeters, selectedLocation],
   );
   const radiusSuggestions = useMemo(() => {
     return nearbyAddressSuggestions(geographicMatches, 8);
@@ -482,18 +512,24 @@ function Dashboard({
     [committedAddress, savedAddresses],
   );
   const sectors = useMemo(
-    () => [...new Set(incidents.map((incident) => incident.sector).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ro")),
-    [incidents],
+    () => [...new Set(viewIncidents.map((incident) => incident.sector).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ro")),
+    [viewIncidents],
   );
   const filtered = useMemo(
     () =>
-      incidents.filter(
+      viewIncidents.filter(
         (incident) =>
           (activeCategory === "all" || incident.category === activeCategory) &&
           (activeSector === "all" || incident.sector === activeSector),
       ),
-    [incidents, activeCategory, activeSector],
+    [viewIncidents, activeCategory, activeSector],
   );
+
+  const selectView = (mode: ViewMode) => {
+    setViewMode(mode);
+    setActiveCategory("all");
+    setActiveSector("all");
+  };
 
   useEffect(() => {
     const close = (event: MouseEvent) => {
@@ -591,7 +627,8 @@ function Dashboard({
           <span><strong>Apă Aproape</strong><small>Chișinău & suburbii</small></span>
         </a>
         <nav className="topnav" aria-label="Navigare principală">
-          <a href="#incidents">Toate cazurile</a>
+          <a href="#incidents" onClick={() => selectView("current")}>Astăzi</a>
+          <a href="#incidents" onClick={() => selectView("history")}>Istoric</a>
           <a href="#map">Harta</a>
           <a href="https://acc.md/disconnections" target="_blank" rel="noreferrer">Sursa ACC <ExternalLink size={13} /></a>
         </nav>
@@ -709,13 +746,13 @@ function Dashboard({
             <div><span className="section-kicker">Hartă interactivă</span><h2>Deconectări în apropiere</h2><p>Vezi toate cazurile localizate și zona verificată în jurul adresei tale.</p></div>
             <label className="radius-filter"><Radar size={16} /><span>Rază</span><select value={radiusMeters} onChange={(event) => setRadiusMeters(Number(event.target.value))}><option value={500}>500 m</option><option value={1000}>1 km</option><option value={2000}>2 km</option><option value={5000}>5 km</option></select><ChevronDown size={15} /></label>
           </div>
-          <IncidentMap incidents={incidents} selectedLocation={selectedLocation} radiusMeters={radiusMeters} nearbyIds={nearbyIds} />
+          <IncidentMap incidents={currentIncidents} selectedLocation={selectedLocation} radiusMeters={radiusMeters} nearbyIds={nearbyIds} />
           <p className="map-note"><MapIcon size={15} /> Grupurile gri indică zone fără coordonate precise și nu sunt incluse în calculul razei. Marcajele colorate sunt localizate după adresă.</p>
         </section>
 
         <section className="metrics" aria-label="Rezumat date">
-          <article><span className="metric-icon teal"><Database size={19} /></span><div><strong>{summary.total}</strong><small>înregistrări active</small></div></article>
-          <article><span className="metric-icon blue"><Building2 size={19} /></span><div><strong>{summary.sectors}</strong><small>sectoare & localități</small></div></article>
+          <article><span className="metric-icon teal"><CalendarDays size={19} /></span><div><strong>{currentIncidents.length}</strong><small>azi și planificate</small></div></article>
+          <article><span className="metric-icon blue"><History size={19} /></span><div><strong>{historicalIncidents.length}</strong><small>în arhivă</small></div></article>
           <article><span className="metric-icon amber"><Clock3 size={19} /></span><div><strong>{formatDate(summary.latestRun?.completedAt)}</strong><small>ultima actualizare</small></div></article>
           <article><span className="metric-icon green"><Check size={19} /></span><div><strong>{summary.latestRun?.status === "failed" ? "Eroare" : "Sincronizat"}</strong><small>cu pagina ACC</small></div></article>
         </section>
@@ -736,7 +773,11 @@ function Dashboard({
 
         <section className="incidents-section" id="incidents">
           <div className="section-heading">
-            <div><span className="section-kicker">Situația curentă</span><h2>Toate deconectările</h2></div>
+            <div>
+              <span className="section-kicker">{viewMode === "current" ? "Situația curentă" : "Arhiva ACC"}</span>
+              <h2>{viewMode === "current" ? "Sistările de azi și cele planificate" : "Istoricul sistărilor"}</h2>
+              <p className="section-description">{viewMode === "current" ? "Cazurile de astăzi sunt afișate primele; anunțurile planificate rămân vizibile până la data lor." : "Aici găsești cazurile încheiate sau eliminate de la actualizările zilnice."}</p>
+            </div>
             <div className="incident-heading-actions">
               <button
                 className="report-incident-button"
@@ -746,11 +787,15 @@ function Dashboard({
               <label className="sector-filter"><Filter size={16} /><select value={activeSector} onChange={(event) => setActiveSector(event.target.value)}><option value="all">Toate sectoarele</option>{sectors.map((sector) => <option key={sector}>{sector}</option>)}</select><ChevronDown size={15} /></label>
             </div>
           </div>
+          <div className="period-tabs" role="tablist" aria-label="Perioada sistărilor">
+            <button className={viewMode === "current" ? "active" : ""} onClick={() => selectView("current")} type="button"><CalendarDays size={15} /> Astăzi și planificate <span>{currentIncidents.length}</span></button>
+            <button className={viewMode === "history" ? "active" : ""} onClick={() => selectView("history")} type="button"><History size={15} /> Istoric <span>{historicalIncidents.length}</span></button>
+          </div>
           <div className="category-tabs" role="tablist">
-            <button className={activeCategory === "all" ? "active" : ""} onClick={() => setActiveCategory("all")} type="button">Toate <span>{summary.total}</span></button>
+            <button className={activeCategory === "all" ? "active" : ""} onClick={() => setActiveCategory("all")} type="button">Toate <span>{viewSummary.total}</span></button>
             {INCIDENT_CATEGORIES.map((category) => (
               <button className={activeCategory === category ? "active" : ""} onClick={() => setActiveCategory(category)} type="button" key={category}>
-                {CATEGORY_LABELS[category]} <span>{summary.byCategory[category] ?? 0}</span>
+                {CATEGORY_LABELS[category]} <span>{viewSummary.byCategory[category] ?? 0}</span>
               </button>
             ))}
           </div>
@@ -764,9 +809,10 @@ function Dashboard({
               onRequestLogin={() => setAuthOpen(true)}
               onEditIncident={(selected) => setIncidentEditor({ mode: "edit", incident: selected })}
               onDeleteIncident={onRemoveIncident}
+              archived={viewMode === "history"}
             />)}</div>
           ) : (
-            <div className="empty-state"><Search size={28} /><h3>Nu sunt cazuri în această selecție</h3><p>Schimbă categoria sau sectorul pentru a vedea alte înregistrări.</p></div>
+            <div className="empty-state"><Search size={28} /><h3>Nu sunt cazuri în această selecție</h3><p>{viewMode === "history" ? "Arhiva va păstra automat cazurile după încheierea lor." : "Schimbă categoria sau sectorul pentru a vedea alte înregistrări."}</p></div>
           )}
         </section>
       </main>
@@ -876,6 +922,7 @@ function AddressResult({
 function IncidentCard({
   incident,
   compact = false,
+  archived = false,
   distanceMeters: distance,
   comments = [],
   session,
@@ -886,6 +933,7 @@ function IncidentCard({
 }: {
   incident: StoredIncident;
   compact?: boolean;
+  archived?: boolean;
   distanceMeters?: number;
   comments?: IncidentComment[];
   session?: Session | null;
@@ -895,7 +943,8 @@ function IncidentCard({
   onDeleteIncident?: (incidentId: string) => Promise<void>;
 }) {
   const Icon = incidentIcon(incident.category);
-  const timing = incident.reconnectAt || incident.disconnectedAt || incident.detectedAt || incident.publishedAt;
+  const timing = formatServiceDate(incident);
+  const temporalState = incidentPeriod(incident);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [commentBody, setCommentBody] = useState("");
   const [commentBusy, setCommentBusy] = useState(false);
@@ -938,6 +987,8 @@ function IncidentCard({
       <div className="incident-top">
         <span className="category-icon"><Icon size={18} /></span>
         <span className="category-name">{CATEGORY_LABELS[incident.category]}</span>
+        {archived && <span className="temporal-badge archived"><History size={11} /> Arhivă</span>}
+        {!archived && temporalState === "upcoming" && <span className="temporal-badge upcoming"><CalendarClock size={11} /> Planificată</span>}
         {isUnverified && <span className="verification-badge unverified"><ShieldAlert size={11} /> Neverificată</span>}
         {incident.sourceKind === "community" && !isUnverified && <span className="verification-badge verified"><ShieldCheck size={11} /> Verificată</span>}
         {distance !== undefined && <span className="distance-badge">{formatDistance(distance)}</span>}
@@ -961,7 +1012,7 @@ function IncidentCard({
       <p className="reason">{incident.reason || incident.rawText || "Detalii indisponibile"}</p>
       {incident.status && <div className="incident-status"><span>Stare</span> {incident.status}</div>}
       {incident.affectedStreets.length > 0 && <p className="affected"><strong>Străzi afectate:</strong> {incident.affectedStreets.slice(0, 4).join(", ")}{incident.affectedStreets.length > 4 ? "…" : ""}</p>}
-      <div className="incident-meta"><span><Building2 size={14} /> {incident.sector || "Sector nespecificat"}</span><span><Clock3 size={14} /> {timing || "Ora nu este indicată"}</span></div>
+      <div className="incident-meta"><span><Building2 size={14} /> {incident.sector || "Sector nespecificat"}</span><span><Clock3 size={14} /> {timing}</span></div>
       {incident.sourceKind === "community" && <div className="community-source"><CircleUserRound size={12} /> Raportată de {incident.submittedByUsername || "un utilizator"}</div>}
       <div className="incident-comments">
         <button type="button" className="comments-toggle" onClick={() => setCommentsOpen((open) => !open)} aria-expanded={commentsOpen}>

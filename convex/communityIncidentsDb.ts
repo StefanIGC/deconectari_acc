@@ -99,7 +99,7 @@ export const updateIncident = internalMutation({
   },
   handler: async (ctx, args) => {
     const existing = await ctx.db.get(args.incidentId);
-    if (!existing || !existing.active) throw new Error("Această sistare nu mai este activă.");
+    if (!existing) throw new Error("Această sistare nu mai există.");
     const addressChanged = normalizeText(existing.address) !== normalizeText(args.draft.address);
     await ctx.db.patch(existing._id, {
       category: args.draft.category,

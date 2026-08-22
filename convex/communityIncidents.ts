@@ -87,7 +87,7 @@ export const update = action({
       internal.communityIncidentsDb.getIncidentAddress,
       { incidentId },
     );
-    if (!existing || !existing.active) throw new Error("Această sistare nu mai este activă.");
+    if (!existing) throw new Error("Această sistare nu mai există.");
     const addressChanged = normalizeText(existing.address) !== normalizeText(cleaned.address);
     const location: GeoPoint | undefined = addressChanged
       ? await ctx.runAction(internal.geocoding.locateSubmittedAddress, {

@@ -8,6 +8,8 @@ permite localizarea directă a unei adrese pe hartă și verificarea geografică
 
 - sistări planificate și curente, avarii de apeduct și canalizare;
 - textul original ACC este păstrat alături de câmpurile normalizate;
+- pagina principală afișează prioritar cazurile din ziua curentă și păstrează anunțurile planificate până la data lor;
+- cazurile încheiate sunt mutate automat într-o arhivă accesibilă din fila `Istoric`;
 - hartă interactivă cu marcaje pe categorii și poziții aproximative semnalizate distinct;
 - verificarea geografică a incidentelor pe o rază de 500 m, 1 km, 2 km sau 5 km;
 - sugestiile de adrese provin numai din sistările aflate efectiv în raza selectată, ordonate după distanță;

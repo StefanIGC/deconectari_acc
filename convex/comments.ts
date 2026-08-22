@@ -9,7 +9,7 @@ export const listForActiveIncidents = query({
     const result: IncidentComment[] = [];
     for (const comment of comments) {
       const [user, incident] = await Promise.all([ctx.db.get(comment.userId), ctx.db.get(comment.incidentId)]);
-      if (!user || !incident || !incident.active) continue;
+      if (!user || !incident) continue;
       result.push({
         _id: comment._id,
         incidentId: incident._id,
@@ -28,7 +28,7 @@ export const insertComment = internalMutation({
   args: { incidentId: v.id("incidents"), userId: v.id("users"), body: v.string() },
   handler: async (ctx, args) => {
     const incident = await ctx.db.get(args.incidentId);
-    if (!incident || !incident.active) throw new Error("Această sistare nu mai este activă.");
+    if (!incident) throw new Error("Această sistare nu mai există.");
     const latest = await ctx.db
       .query("comments")
       .withIndex("by_user_created", (query) => query.eq("userId", args.userId))
