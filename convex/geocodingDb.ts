@@ -66,6 +66,18 @@ export const listMissingIncidents = internalQuery({
   },
 });
 
+export const listIncidentsBySourceIds = internalQuery({
+  args: { sourceIds: v.array(v.string()) },
+  handler: async (ctx, args) => {
+    const incidents = [];
+    for (const sourceId of args.sourceIds) {
+      const incident = await ctx.db.query("incidents").withIndex("by_source_id", (query) => query.eq("sourceId", sourceId)).first();
+      if (incident) incidents.push(incident);
+    }
+    return incidents;
+  },
+});
+
 export const setIncidentLocation = internalMutation({
   args: {
     incidentId: v.id("incidents"),

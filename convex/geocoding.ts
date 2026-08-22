@@ -5,6 +5,7 @@ import { action, internalAction } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { GeoPoint } from "../shared/geo";
 import type { StoredIncident } from "../shared/incident";
+import { canonicalHouse, incidentGeocodingQueries, intersectionStreets } from "../shared/addressNormalization";
 import { normalizeText } from "../shared/text";
 
 const NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";
@@ -60,28 +61,36 @@ function approximateLocation(sector: string, seed: string): GeoPoint {
   };
 }
 
-function cleanHouse(house: string): string {
-  return house.trim().match(/^\d+(?:\/\d+)?(?:\s?[a-z])?/i)?.[0] ?? "";
-}
-
 function cleanLocality(sector: string): string {
   return sector.split("(")[0].replace(/\bpartial\s+or\.?$/i, "").trim();
-}
-
-function incidentQuery(incident: StoredIncident): string {
-  const house = cleanHouse(incident.house);
-  const primary = (incident.street ? `${incident.street}${house ? ` ${house}` : ""}` : "") || incident.affectedStreets[0] || incident.address;
-  const locality = cleanLocality(incident.sector);
-  const normalizedLocality = normalizeText(locality);
-  const city = !normalizedLocality || ["botanica", "buiucani", "centru", "ciocana", "riscani", "telecentru"].some((name) => normalizedLocality.includes(name))
-    ? "Chișinău"
-    : locality;
-  return [primary, city, "Municipiul Chișinău", "Moldova"].filter(Boolean).join(", ");
 }
 
 async function reserve(ctx: any, spacingMs: number) {
   const waitMs: number = await ctx.runMutation(internal.geocodingDb.reserveRequest, { spacingMs });
   if (waitMs > 0) await sleep(waitMs);
+}
+
+async function overpassIntersection(streetA: string, streetB: string): Promise<GeoPoint | null> {
+  const query = `[out:json][timeout:25];way["highway"]["name"=${JSON.stringify(streetA)}](46.82,28.65,47.17,29.16)->.a;way["highway"]["name"=${JSON.stringify(streetB)}](46.82,28.65,47.17,29.16)->.b;node(w.a)->.an;node(w.b)->.bn;node.an.bn;out;`;
+  const response = await fetch("https://overpass-api.de/api/interpreter", {
+    method: "POST",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "User-Agent": USER_AGENT,
+    },
+    body: new URLSearchParams({ data: query }),
+  });
+  if (!response.ok) return null;
+  const result = (await response.json()) as { elements?: Array<{ lat?: number; lon?: number }> };
+  const node = result.elements?.find((element) => Number.isFinite(element.lat) && Number.isFinite(element.lon));
+  if (!node?.lat || !node.lon) return null;
+  return {
+    latitude: node.lat,
+    longitude: node.lon,
+    displayName: `Intersecția ${streetA} cu ${streetB}, Chișinău, Moldova`,
+    quality: "exact",
+  };
 }
 
 async function nominatimSearch(ctx: any, query: string, spacingMs: number): Promise<GeoPoint | null> {
@@ -115,28 +124,99 @@ async function nominatimSuggestions(ctx: any, query: string, limit: number, spac
   return [...unique.values()];
 }
 
-async function locateIncident(ctx: any, incident: StoredIncident, spacingMs: number): Promise<GeoPoint> {
-  const query = incidentQuery(incident);
-  const queryNormalized = normalizeText(query);
-  const cached: any = await ctx.runQuery(internal.geocodingDb.getCached, { queryNormalized });
-  if (cached) {
-    return {
-      latitude: cached.latitude,
-      longitude: cached.longitude,
-      displayName: cached.displayName,
-      quality: cached.quality,
-    };
+function displayHasHouse(displayName: string, house: string): boolean {
+  if (!house) return true;
+  const escaped = house.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[,\\s])${escaped}(?=[,\\s]|$)`, "i").test(displayName);
+}
+
+async function nominatimIncidentSearch(ctx: any, query: string, house: string, spacingMs: number): Promise<GeoPoint | null> {
+  const points = await nominatimSuggestions(ctx, query, 6, spacingMs);
+  if (!house) return points[0] ?? null;
+  return points.find((point) => displayHasHouse(point.displayName, house)) ?? null;
+}
+
+async function locateIncident(ctx: any, incident: StoredIncident, spacingMs: number, force = false): Promise<GeoPoint> {
+  const intersection = intersectionStreets(incident);
+  if (intersection) {
+    const intersectionCacheKey = normalizeText(`intersectie ${intersection[0]} ${intersection[1]}`);
+    const cachedIntersection: any = await ctx.runQuery(internal.geocodingDb.getCached, { queryNormalized: intersectionCacheKey });
+    if (!force && cachedIntersection?.quality === "exact") {
+      return {
+        latitude: cachedIntersection.latitude,
+        longitude: cachedIntersection.longitude,
+        displayName: cachedIntersection.displayName,
+        quality: cachedIntersection.quality,
+      };
+    }
+    const directIntersection = await overpassIntersection(intersection[0], intersection[1]);
+    if (directIntersection) {
+      await ctx.runMutation(internal.geocodingDb.saveCached, {
+        queryNormalized: intersectionCacheKey,
+        latitude: directIntersection.latitude,
+        longitude: directIntersection.longitude,
+        displayName: directIntersection.displayName,
+        quality: directIntersection.quality,
+      });
+      return directIntersection;
+    }
+    const roads: GeoPoint[] = [];
+    for (const street of intersection) {
+      const road = await nominatimSearch(ctx, `${street}, Chișinău, Moldova`, spacingMs);
+      if (road) roads.push(road);
+    }
+    if (roads.length === 2) {
+      const streetA = roads[0].displayName.split(",")[0].trim();
+      const streetB = roads[1].displayName.split(",")[0].trim();
+      const point = await overpassIntersection(streetA, streetB);
+      if (point) {
+        const queryNormalized = normalizeText(`intersectie ${streetA} ${streetB}`);
+        await ctx.runMutation(internal.geocodingDb.saveCached, {
+          queryNormalized,
+          latitude: point.latitude,
+          longitude: point.longitude,
+          displayName: point.displayName,
+          quality: point.quality,
+        });
+        return point;
+      }
+    }
   }
 
-  const point = (await nominatimSearch(ctx, query, spacingMs)) ?? approximateLocation(incident.sector, incident.sourceId);
+  const expectedHouse = canonicalHouse(incident.house);
+  for (const query of incidentGeocodingQueries(incident)) {
+    const queryNormalized = normalizeText(query);
+    const cached: any = await ctx.runQuery(internal.geocodingDb.getCached, { queryNormalized });
+    if (!force && cached?.quality === "exact" && displayHasHouse(cached.displayName, expectedHouse)) {
+      return {
+        latitude: cached.latitude,
+        longitude: cached.longitude,
+        displayName: cached.displayName,
+        quality: cached.quality,
+      };
+    }
+    const point = await nominatimIncidentSearch(ctx, query, expectedHouse, spacingMs);
+    if (!point) continue;
+    await ctx.runMutation(internal.geocodingDb.saveCached, {
+      queryNormalized,
+      latitude: point.latitude,
+      longitude: point.longitude,
+      displayName: point.displayName,
+      quality: point.quality,
+    });
+    return point;
+  }
+
+  const fallback = approximateLocation(incident.sector, incident.sourceId);
+  const fallbackQuery = incidentGeocodingQueries(incident)[0] ?? incident.address;
   await ctx.runMutation(internal.geocodingDb.saveCached, {
-    queryNormalized,
-    latitude: point.latitude,
-    longitude: point.longitude,
-    displayName: point.displayName,
-    quality: point.quality,
+    queryNormalized: normalizeText(fallbackQuery),
+    latitude: fallback.latitude,
+    longitude: fallback.longitude,
+    displayName: fallback.displayName,
+    quality: fallback.quality,
   });
-  return point;
+  return fallback;
 }
 
 export const locateAddress = action({
@@ -216,6 +296,30 @@ export const backfillMissing = internalAction({
     let approximate = 0;
     for (const incident of incidents) {
       const point = await locateIncident(ctx, incident, Math.max(1_100, args.spacingMs));
+      if (point.quality === "exact") exact += 1;
+      else approximate += 1;
+      await ctx.runMutation(internal.geocodingDb.setIncidentLocation, {
+        incidentId: incident._id as any,
+        latitude: point.latitude,
+        longitude: point.longitude,
+        geocodeQuality: point.quality,
+        geocodeDisplayName: point.displayName,
+      });
+    }
+    return { processed: incidents.length, exact, approximate };
+  },
+});
+
+export const regeocodeSources = internalAction({
+  args: { sourceIds: v.array(v.string()), spacingMs: v.optional(v.number()) },
+  handler: async (ctx, args): Promise<BatchResult> => {
+    const incidents: StoredIncident[] = await ctx.runQuery(internal.geocodingDb.listIncidentsBySourceIds, {
+      sourceIds: args.sourceIds.slice(0, 50),
+    });
+    let exact = 0;
+    let approximate = 0;
+    for (const incident of incidents) {
+      const point = await locateIncident(ctx, incident, Math.max(1_100, args.spacingMs ?? 1_100), true);
       if (point.quality === "exact") exact += 1;
       else approximate += 1;
       await ctx.runMutation(internal.geocodingDb.setIncidentLocation, {

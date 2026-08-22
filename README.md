@@ -16,6 +16,7 @@ permite localizarea directă a unei adrese pe hartă și verificarea geografică
 - după verificarea unei adrese, aplicația deschide automat zona relevantă a hărții;
 - sugestiile de adrese provin numai din sistările aflate efectiv în raza selectată, ordonate după distanță;
 - coordonatele aproximative sunt grupate pe sector și excluse din calculul razei;
+- adresele ACC abreviate sau scrise cu variante vechi de diacritice sunt normalizate, iar intersecțiile sunt calculate din geometria străzilor OpenStreetMap;
 - utilizatorii autentificați pot salva până la 10 adrese și le pot replasa instant pe hartă;
 - comentarii publice pe fiecare caz, cu scriere disponibilă doar utilizatorilor autentificați;
 - utilizatorii autentificați pot raporta sistări comunitare, afișate public ca `Neverificate`;
