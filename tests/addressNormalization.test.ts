@@ -55,6 +55,11 @@ describe("ACC address normalization", () => {
     ]);
   });
 
+  it("does not treat a locality or an unnamed street as an intersection", () => {
+    expect(intersectionStreets(incident("Bubueci/Sat", "F/N", "Botanica"))).toBeNull();
+    expect(intersectionStreets(incident("str. Fara nume", "Crasescu 1", "Vatra (Buiucani)"))).toBeNull();
+  });
+
   it("extracts suburb prefixes from compact ACC addresses", () => {
     expect(incidentGeocodingParts(incident("Bub.Livezilor", "27 A", "Botanica"))).toEqual({
       street: "Strada Livezilor",
@@ -73,6 +78,14 @@ describe("ACC address normalization", () => {
       street: "Strada Feroviarilor",
       house: "1/5",
       city: "Ghidighici",
+    });
+  });
+
+  it("recognizes the mapped village for the Sfânta Vineri address", () => {
+    expect(incidentGeocodingParts(incident("str. Sfinta Vineri", "15/9", "Tohatin (Ciocana)"))).toEqual({
+      street: "Strada Sfânta Vineri",
+      house: "15/9",
+      city: "Cheltuitori",
     });
   });
 });

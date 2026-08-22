@@ -25,7 +25,11 @@ function escapeHtml(value: string): string {
 }
 
 function popup(incident: StoredIncident): string {
-  const locationNote = incident.geocodeQuality === "approximate" ? "Poziție aproximativă" : "Poziție localizată";
+  const locationNote = incident.geocodeQuality === "approximate"
+    ? "Poziție aproximativă"
+    : incident.geocodeDisplayName?.startsWith("Poziție calculată")
+      ? "Poziție calculată pe strada și numărul indicate"
+      : "Poziție localizată";
   const verificationNote = incident.verificationStatus === "unverified" || (incident.sourceKind === "community" && !incident.verificationStatus)
     ? " · Neverificată"
     : "";

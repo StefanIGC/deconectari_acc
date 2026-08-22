@@ -5,6 +5,7 @@ import { action, internalAction } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { GeoPoint } from "../shared/geo";
 import type { StoredIncident } from "../shared/incident";
+import { estimateNumberedAddress, type NumberedAddressPoint } from "../shared/addressInterpolation";
 import {
   canonicalHouse,
   incidentGeocodingParts,
@@ -24,6 +25,7 @@ const CENTROIDS: Array<[string, number, number]> = [
   ["ghidighici", 47.0932, 28.7672],
   ["gratiesti", 47.1002, 28.8172],
   ["stauceni", 47.0874, 28.8704],
+  ["cheltuitori", 47.0621, 28.9322],
   ["bubuieci", 46.9939, 28.9512],
   ["budesti", 47.0632, 29.1082],
   ["colonita", 47.0348, 28.9584],
@@ -200,19 +202,35 @@ async function reserve(ctx: any, spacingMs: number) {
   if (waitMs > 0) await sleep(waitMs);
 }
 
+async function overpassJson<T>(query: string): Promise<T | null> {
+  const endpoints = [
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+  ];
+  for (const endpoint of endpoints) {
+    try {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+          "User-Agent": USER_AGENT,
+        },
+        body: new URLSearchParams({ data: query }),
+      });
+      if (response.ok) return (await response.json()) as T;
+    } catch (error) {
+      console.warn(`Interogarea cartografică a eșuat la ${endpoint}: ${error instanceof Error ? error.message : "eroare necunoscută"}`);
+    }
+    await sleep(650);
+  }
+  return null;
+}
+
 async function overpassIntersection(streetA: string, streetB: string): Promise<GeoPoint | null> {
   const query = `[out:json][timeout:25];way["highway"]["name"=${JSON.stringify(streetA)}](46.82,28.65,47.17,29.16)->.a;way["highway"]["name"=${JSON.stringify(streetB)}](46.82,28.65,47.17,29.16)->.b;node(w.a)->.an;node(w.b)->.bn;node.an.bn;out;`;
-  const response = await fetch("https://overpass-api.de/api/interpreter", {
-    method: "POST",
-    headers: {
-      Accept: "application/json",
-      "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
-      "User-Agent": USER_AGENT,
-    },
-    body: new URLSearchParams({ data: query }),
-  });
-  if (!response.ok) return null;
-  const result = (await response.json()) as { elements?: Array<{ lat?: number; lon?: number }> };
+  const result = await overpassJson<{ elements?: Array<{ lat?: number; lon?: number }> }>(query);
+  if (!result) return null;
   const node = result.elements?.find((element) => Number.isFinite(element.lat) && Number.isFinite(element.lon));
   if (!node?.lat || !node.lon) return null;
   return {
@@ -241,6 +259,14 @@ function streetTokens(value: string): string[] {
     .filter((token) => token.length >= 4 && !["strada", "bulevardul", "soseaua"].includes(token));
 }
 
+function overpassTokenPattern(token: string): string {
+  return token
+    .replaceAll("a", "[aăâ]")
+    .replaceAll("i", "[iî]")
+    .replaceAll("s", "[sșş]")
+    .replaceAll("t", "[tțţ]");
+}
+
 function streetsOverlap(expected: string, actual: string): boolean {
   const expectedTokens = streetTokens(expected);
   const actualTokens = new Set(streetTokens(actual));
@@ -261,25 +287,16 @@ async function overpassAddress(street: string, house: string, locality: string):
   const tokens = streetTokens(street);
   const token = tokens[tokens.length - 1];
   if (!pattern || !token) return null;
-  const query = `[out:json][timeout:25];nwr["addr:housenumber"~${JSON.stringify(pattern)},i]["addr:street"~${JSON.stringify(token)},i](46.82,28.65,47.17,29.16);out center tags;`;
-  const response = await fetch("https://overpass-api.de/api/interpreter", {
-    method: "POST",
-    headers: {
-      Accept: "application/json",
-      "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
-      "User-Agent": USER_AGENT,
-    },
-    body: new URLSearchParams({ data: query }),
-  });
-  if (!response.ok) return null;
-  const result = (await response.json()) as {
+  const query = `[out:json][timeout:25];nwr["addr:housenumber"~${JSON.stringify(pattern)},i]["addr:street"~${JSON.stringify(overpassTokenPattern(token))},i](46.82,28.65,47.17,29.16);out center tags;`;
+  const result = await overpassJson<{
     elements?: Array<{
       lat?: number;
       lon?: number;
       center?: { lat?: number; lon?: number };
       tags?: { "addr:housenumber"?: string; "addr:street"?: string };
     }>;
-  };
+  }>(query);
+  if (!result) return null;
   const expectedHouse = houseKey(house);
   const candidates = (result.elements ?? [])
     .map((element) => ({
@@ -305,11 +322,67 @@ async function overpassAddress(street: string, house: string, locality: string):
   });
   const best = candidates[0];
   const bestDistance = (best.latitude! - centroid[1]) ** 2 + (best.longitude! - centroid[2]) ** 2;
-  if (normalizedLocality !== "chisinau" && bestDistance > 0.035 ** 2) return null;
+  if (normalizedLocality !== "chisinau" && bestDistance > 0.05 ** 2) return null;
   return {
     latitude: best.latitude!,
     longitude: best.longitude!,
     displayName: `${best.house}, ${best.street}, ${locality || "Municipiul Chișinău"}, Moldova`,
+    quality: "exact",
+  };
+}
+
+async function overpassStreetEstimate(street: string, house: string, locality: string): Promise<GeoPoint | null> {
+  const tokens = streetTokens(street);
+  const token = tokens[tokens.length - 1];
+  if (!canonicalHouse(house) || !token) return null;
+  const normalizedLocality = normalizeText(locality);
+  const centroid = CENTROIDS.find(([name]) => normalizedLocality.includes(name)) ?? ["chisinau", 47.0105, 28.8638];
+  const span = normalizedLocality === "chisinau" ? 0.075 : 0.045;
+  const bbox = [centroid[1] - span, centroid[2] - span, centroid[1] + span, centroid[2] + span].join(",");
+  const query = `[out:json][timeout:25];nwr["addr:housenumber"]["addr:street"~${JSON.stringify(overpassTokenPattern(token))},i](${bbox});out center tags;`;
+  const result = await overpassJson<{
+    elements?: Array<{
+      lat?: number;
+      lon?: number;
+      center?: { lat?: number; lon?: number };
+      tags?: { "addr:housenumber"?: string; "addr:street"?: string; "addr:city"?: string };
+    }>;
+  }>(query);
+  if (!result) return null;
+  const candidates = (result.elements ?? [])
+    .map((element) => {
+      const latitude = element.lat ?? element.center?.lat;
+      const longitude = element.lon ?? element.center?.lon;
+      return {
+        latitude,
+        longitude,
+        house: element.tags?.["addr:housenumber"] ?? "",
+        street: element.tags?.["addr:street"] ?? "",
+        city: element.tags?.["addr:city"] ?? "",
+      };
+    })
+    .filter(
+      (candidate) =>
+        Number.isFinite(candidate.latitude) &&
+        Number.isFinite(candidate.longitude) &&
+        Boolean(canonicalHouse(candidate.house)) &&
+        streetsOverlap(street, candidate.street),
+    );
+  if (candidates.length < 2) return null;
+  const localityMatches = candidates.filter((candidate) => normalizeText(candidate.city).includes(normalizedLocality));
+  const relevant = localityMatches.length >= 2 ? localityMatches : candidates;
+  const points: NumberedAddressPoint[] = relevant.map((candidate) => ({
+    latitude: candidate.latitude!,
+    longitude: candidate.longitude!,
+    house: candidate.house,
+    localityDistance: (candidate.latitude! - centroid[1]) ** 2 + (candidate.longitude! - centroid[2]) ** 2,
+  }));
+  const estimate = estimateNumberedAddress(house, points);
+  if (!estimate) return null;
+  return {
+    latitude: estimate.latitude,
+    longitude: estimate.longitude,
+    displayName: `Poziție calculată după numerotarea străzii — ${house}, ${street}, ${locality || "Municipiul Chișinău"}, Moldova`,
     quality: "exact",
   };
 }
@@ -369,6 +442,10 @@ async function nominatimIncidentSearch(
 
 async function locateIncident(ctx: any, incident: StoredIncident, spacingMs: number, force = false): Promise<GeoPoint> {
   const normalizedParts = incidentGeocodingParts(incident);
+  const deterministicIntersection = intersectionStreets(incident);
+  if ((!normalizedParts.street || !normalizedParts.house) && !deterministicIntersection) {
+    return approximateLocation(incident.sector, incident.sourceId);
+  }
   const aiAddress = await normalizeIncidentWithAi(incident);
   const aiStreetConsistent =
     !aiAddress?.street ||
@@ -511,6 +588,19 @@ async function locateIncident(ctx: any, incident: StoredIncident, spacingMs: num
       quality: overpassPoint.quality,
     });
     return overpassPoint;
+  }
+
+  const estimatedPoint = await overpassStreetEstimate(normalizedParts.street, expectedHouse, normalizedParts.city);
+  if (estimatedPoint) {
+    const queryNormalized = normalizeText(`overpass calculat ${normalizedParts.street} ${expectedHouse} ${normalizedParts.city}`);
+    await ctx.runMutation(internal.geocodingDb.saveCached, {
+      queryNormalized,
+      latitude: estimatedPoint.latitude,
+      longitude: estimatedPoint.longitude,
+      displayName: estimatedPoint.displayName,
+      quality: estimatedPoint.quality,
+    });
+    return estimatedPoint;
   }
 
   const fallback = approximateLocation(incident.sector, incident.sourceId);

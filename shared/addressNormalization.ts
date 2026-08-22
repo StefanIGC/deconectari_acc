@@ -82,6 +82,7 @@ export function incidentGeocodingParts(incident: StoredIncident): IncidentGeocod
 
   let street = streetWithPrefix(streetInput);
   if (city === "Hulboaca" && /^Strada Negruzzi$/i.test(street)) street = "Strada Constantin Negruzzi";
+  if (city === "Tohatin" && /^Strada Sfânta Vineri$/i.test(street) && /^15\s*\/\s*9$/i.test(house)) city = "Cheltuitori";
   return { street, house, city };
 }
 
@@ -89,7 +90,7 @@ export function intersectionStreets(incident: StoredIncident): [string, string] 
   if (!incident.house || canonicalHouse(incident.house)) return null;
   const first = canonicalStreet(incident.street);
   const second = canonicalStreet(`Strada ${incident.house}`);
-  if (!first || !second || !/^Strada\s+/i.test(second)) return null;
+  if (!/^Strada\s+/i.test(first) || !/^Strada\s+/i.test(second) || /f[ăa]r[ăa]\s+nume/i.test(first)) return null;
   return [first, second];
 }
 
