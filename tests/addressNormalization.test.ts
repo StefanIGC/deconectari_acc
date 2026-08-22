@@ -6,6 +6,7 @@ import {
   incidentGeocodingParts,
   incidentGeocodingQueries,
   intersectionStreets,
+  isPlaceholderStreet,
 } from "../shared/addressNormalization";
 
 const incident = (street: string, house = "", sector = "Centru"): StoredIncident => ({
@@ -58,6 +59,9 @@ describe("ACC address normalization", () => {
   it("does not treat a locality or an unnamed street as an intersection", () => {
     expect(intersectionStreets(incident("Bubueci/Sat", "F/N", "Botanica"))).toBeNull();
     expect(intersectionStreets(incident("str. Fara nume", "Crasescu 1", "Vatra (Buiucani)"))).toBeNull();
+    expect(isPlaceholderStreet("str. Fara nume")).toBe(true);
+    expect(isPlaceholderStreet("str. Fără nume")).toBe(true);
+    expect(isPlaceholderStreet("str. Petricani")).toBe(false);
   });
 
   it("extracts suburb prefixes from compact ACC addresses", () => {
@@ -87,5 +91,14 @@ describe("ACC address normalization", () => {
       house: "15/9",
       city: "Cheltuitori",
     });
+  });
+
+  it("extracts a house number embedded in a planned-notice street", () => {
+    expect(incidentGeocodingParts(incident("str.B. Voievod 10", "", ""))).toEqual({
+      street: "Strada B. Voievod",
+      house: "10",
+      city: "Chișinău",
+    });
+    expect(incidentGeocodingParts(incident("str. 31 August 1989", "", "Centru")).house).toBe("");
   });
 });

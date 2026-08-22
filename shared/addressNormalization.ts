@@ -47,6 +47,11 @@ export function canonicalHouse(value: string): string {
   return value.trim().match(/^\d+(?:\/\d+)?(?:\s*(?:\/\s*)?[a-z])?/i)?.[0] ?? "";
 }
 
+export function isPlaceholderStreet(value: string): boolean {
+  const street = canonicalStreet(value);
+  return !street || /^(?:Strada\s+)?(?:F[ăa]r[ăa]\s+nume|F\s*\/\s*N)$/i.test(street);
+}
+
 export type IncidentGeocodingParts = { street: string; house: string; city: string };
 
 function streetWithPrefix(value: string): string {
@@ -72,6 +77,14 @@ export function incidentGeocodingParts(incident: StoredIncident): IncidentGeocod
     break;
   }
 
+  if (!house) {
+    const embeddedHouse = streetInput.match(/^(.+?\D)\s+(\d+(?:\/\d+)?(?:\s*(?:\/\s*)?[a-z])?)$/i);
+    if (embeddedHouse && Number(embeddedHouse[2].match(/^\d+/)?.[0]) < 1_000) {
+      streetInput = compactText(embeddedHouse[1]);
+      house = canonicalHouse(embeddedHouse[2]);
+    }
+  }
+
   if (!streetInput && incident.house) {
     const embeddedAddress = compactText(incident.house).match(/^(.+?)\s+(\d+(?:\/\d+)?(?:\s?[a-z])?)$/i);
     if (embeddedAddress) {
@@ -90,7 +103,7 @@ export function intersectionStreets(incident: StoredIncident): [string, string] 
   if (!incident.house || canonicalHouse(incident.house)) return null;
   const first = canonicalStreet(incident.street);
   const second = canonicalStreet(`Strada ${incident.house}`);
-  if (!/^Strada\s+/i.test(first) || !/^Strada\s+/i.test(second) || /f[ăa]r[ăa]\s+nume/i.test(first)) return null;
+  if (!/^Strada\s+/i.test(first) || !/^Strada\s+/i.test(second) || isPlaceholderStreet(first)) return null;
   return [first, second];
 }
 

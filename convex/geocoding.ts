@@ -11,6 +11,7 @@ import {
   incidentGeocodingParts,
   incidentGeocodingQueries,
   intersectionStreets,
+  isPlaceholderStreet,
 } from "../shared/addressNormalization";
 import { normalizeText, uniqueStrings } from "../shared/text";
 
@@ -443,7 +444,7 @@ async function nominatimIncidentSearch(
 async function locateIncident(ctx: any, incident: StoredIncident, spacingMs: number, force = false): Promise<GeoPoint> {
   const normalizedParts = incidentGeocodingParts(incident);
   const deterministicIntersection = intersectionStreets(incident);
-  if ((!normalizedParts.street || !normalizedParts.house) && !deterministicIntersection) {
+  if (isPlaceholderStreet(normalizedParts.street) || ((!normalizedParts.street || !normalizedParts.house) && !deterministicIntersection)) {
     return approximateLocation(incident.sector, incident.sourceId);
   }
   const aiAddress = await normalizeIncidentWithAi(incident);
