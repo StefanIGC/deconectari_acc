@@ -58,11 +58,15 @@ export function IncidentMap({
   selectedLocation,
   radiusMeters,
   nearbyIds,
+  pickMode = false,
+  onPickLocation,
 }: {
   incidents: StoredIncident[];
   selectedLocation: GeoPoint | null;
   radiusMeters: number;
   nearbyIds: Set<string>;
+  pickMode?: boolean;
+  onPickLocation?: (latitude: number, longitude: number) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -124,6 +128,19 @@ export function IncidentMap({
       overlayRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    const container = containerRef.current;
+    if (!map || !container) return;
+    const pick = (event: L.LeafletMouseEvent) => onPickLocation?.(event.latlng.lat, event.latlng.lng);
+    container.classList.toggle("pick-mode", pickMode);
+    if (pickMode) map.on("click", pick);
+    return () => {
+      map.off("click", pick);
+      container.classList.remove("pick-mode");
+    };
+  }, [onPickLocation, pickMode]);
 
   useEffect(() => {
     const map = mapRef.current;

@@ -12,6 +12,8 @@ permite localizarea directă a unei adrese pe hartă și verificarea geografică
 - cazurile încheiate sunt mutate automat într-o arhivă accesibilă din fila `Istoric`;
 - hartă interactivă cu marcaje pe categorii și poziții aproximative semnalizate distinct;
 - verificarea geografică a incidentelor pe o rază de 500 m, 1 km, 2 km sau 5 km;
+- autocomplete geografic pentru adrese și posibilitatea de a alege manual punctul direct pe hartă;
+- după verificarea unei adrese, aplicația deschide automat zona relevantă a hărții;
 - sugestiile de adrese provin numai din sistările aflate efectiv în raza selectată, ordonate după distanță;
 - coordonatele aproximative sunt grupate pe sector și excluse din calculul razei;
 - utilizatorii autentificați pot salva până la 10 adrese și le pot replasa instant pe hartă;

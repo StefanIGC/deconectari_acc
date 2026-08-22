@@ -8,6 +8,7 @@ import type { StoredIncident } from "../shared/incident";
 import { normalizeText } from "../shared/text";
 
 const NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";
+const NOMINATIM_REVERSE_URL = "https://nominatim.openstreetmap.org/reverse";
 const USER_AGENT = "ApaAproape/1.1 (+https://apa-aproape.stefanchiciuc.workers.dev)";
 
 const CENTROIDS: Array<[string, number, number]> = [
@@ -84,23 +85,34 @@ async function reserve(ctx: any, spacingMs: number) {
 }
 
 async function nominatimSearch(ctx: any, query: string, spacingMs: number): Promise<GeoPoint | null> {
+  const [point] = await nominatimSuggestions(ctx, query, 1, spacingMs);
+  return point ?? null;
+}
+
+async function nominatimSuggestions(ctx: any, query: string, limit: number, spacingMs: number): Promise<GeoPoint[]> {
   await reserve(ctx, spacingMs);
   const url = new URL(NOMINATIM_URL);
   url.searchParams.set("q", query);
   url.searchParams.set("format", "jsonv2");
-  url.searchParams.set("limit", "1");
+  url.searchParams.set("limit", String(Math.min(Math.max(limit, 1), 6)));
   url.searchParams.set("countrycodes", "md");
   url.searchParams.set("accept-language", "ro");
+  url.searchParams.set("viewbox", "28.65,47.17,29.16,46.82");
+  url.searchParams.set("bounded", "1");
   const response = await fetch(url, {
     headers: { Accept: "application/json", "User-Agent": USER_AGENT },
   });
   if (!response.ok) throw new Error(`Serviciul de localizare a răspuns cu statutul ${response.status}.`);
-  const [result] = (await response.json()) as NominatimResult[];
-  if (!result) return null;
-  const latitude = Number(result.lat);
-  const longitude = Number(result.lon);
-  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
-  return { latitude, longitude, displayName: result.display_name, quality: "exact" };
+  const results = (await response.json()) as NominatimResult[];
+  const unique = new Map<string, GeoPoint>();
+  for (const result of results) {
+    const latitude = Number(result.lat);
+    const longitude = Number(result.lon);
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) continue;
+    const point = { latitude, longitude, displayName: result.display_name, quality: "exact" as const };
+    unique.set(normalizeText(result.display_name), point);
+  }
+  return [...unique.values()];
 }
 
 async function locateIncident(ctx: any, incident: StoredIncident, spacingMs: number): Promise<GeoPoint> {
@@ -133,6 +145,36 @@ export const locateAddress = action({
     const address = args.address.trim();
     if (address.length < 4 || address.length > 180) throw new Error("Introdu o adresă validă.");
     return nominatimSearch(ctx, `${address}, Chișinău, Moldova`, 1_100);
+  },
+});
+
+export const suggestAddresses = action({
+  args: { address: v.string() },
+  handler: async (ctx, args): Promise<GeoPoint[]> => {
+    const address = args.address.trim();
+    if (address.length < 4 || address.length > 180) return [];
+    return nominatimSuggestions(ctx, `${address}, Chișinău, Moldova`, 6, 1_100);
+  },
+});
+
+export const reverseGeocode = action({
+  args: { latitude: v.number(), longitude: v.number() },
+  handler: async (ctx, args): Promise<GeoPoint | null> => {
+    if (args.latitude < 46.82 || args.latitude > 47.17 || args.longitude < 28.65 || args.longitude > 29.16) {
+      throw new Error("Alege un punct din municipiul Chișinău sau din suburbii.");
+    }
+    await reserve(ctx, 1_100);
+    const url = new URL(NOMINATIM_REVERSE_URL);
+    url.searchParams.set("lat", String(args.latitude));
+    url.searchParams.set("lon", String(args.longitude));
+    url.searchParams.set("format", "jsonv2");
+    url.searchParams.set("accept-language", "ro");
+    url.searchParams.set("zoom", "18");
+    const response = await fetch(url, { headers: { Accept: "application/json", "User-Agent": USER_AGENT } });
+    if (!response.ok) throw new Error(`Serviciul de localizare a răspuns cu statutul ${response.status}.`);
+    const result = (await response.json()) as NominatimResult;
+    if (!result?.display_name) return null;
+    return { latitude: args.latitude, longitude: args.longitude, displayName: result.display_name, quality: "exact" };
   },
 });
 

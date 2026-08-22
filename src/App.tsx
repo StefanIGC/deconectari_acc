@@ -67,6 +67,8 @@ type Summary = {
 type AuthMode = "login" | "register";
 type ViewMode = "current" | "history";
 type LocationResolver = (address: string) => Promise<GeoPoint | null>;
+type AddressSuggestor = (address: string) => Promise<GeoPoint[]>;
+type ReverseGeocoder = (latitude: number, longitude: number) => Promise<GeoPoint | null>;
 
 const SESSION_KEY = "apa-aproape-session";
 
@@ -138,6 +140,8 @@ function ConnectedApp() {
   const meAction = useAction(api.auth.me);
   const refreshAction = useAction(api.scrape.refreshNow);
   const locateAction = useAction(api.geocoding.locateAddress);
+  const suggestAddressesAction = useAction(api.geocoding.suggestAddresses);
+  const reverseGeocodeAction = useAction(api.geocoding.reverseGeocode);
   const comments = (useQuery(api.comments.listForActiveIncidents, {}) ?? []) as IncidentComment[];
   const addCommentAction = useAction(api.community.addComment);
   const listSavedAddressesAction = useAction(api.userData.listSavedAddresses);
@@ -220,6 +224,10 @@ function ConnectedApp() {
     setSavedAddresses(addresses as SavedAddress[]);
   };
 
+  const suggestAddresses: AddressSuggestor = async (address) => (await suggestAddressesAction({ address })) as GeoPoint[];
+  const reverseGeocode: ReverseGeocoder = async (latitude, longitude) =>
+    (await reverseGeocodeAction({ latitude, longitude })) as GeoPoint | null;
+
   const removeAddress = async (addressId: string) => {
     if (!session) return;
     const addresses = await removeAddressAction({ token: session.token, addressId: addressId as any });
@@ -261,6 +269,8 @@ function ConnectedApp() {
       onLogout={logout}
       onRefresh={refresh}
       onLocateAddress={locateAddress}
+      onSuggestAddresses={suggestAddresses}
+      onReverseGeocode={reverseGeocode}
       comments={comments}
       savedAddresses={savedAddresses}
       onSaveAddress={saveAddress}
@@ -324,6 +334,26 @@ function DemoApp() {
       quality: matched.geocodeQuality || "exact",
     };
   };
+
+  const suggestAddresses: AddressSuggestor = async (address) => {
+    await new Promise((resolve) => setTimeout(resolve, 180));
+    const normalized = normalizeText(address);
+    return demoIncidents
+      .filter((incident) => normalizeText(incident.address).includes(normalized) && incident.latitude !== undefined && incident.longitude !== undefined)
+      .slice(0, 6)
+      .map((incident) => ({
+        latitude: incident.latitude!,
+        longitude: incident.longitude!,
+        displayName: incident.address,
+        quality: "exact" as const,
+      }));
+  };
+  const reverseGeocode: ReverseGeocoder = async (latitude, longitude) => ({
+    latitude,
+    longitude,
+    displayName: `Punct selectat (${latitude.toFixed(5)}, ${longitude.toFixed(5)})`,
+    quality: "exact",
+  });
 
   const saveAddress = async (address: string, location: GeoPoint) => {
     if (!session) throw new Error("Autentifică-te pentru a salva adresa.");
@@ -402,6 +432,8 @@ function DemoApp() {
       onLogout={logout}
       onRefresh={refresh}
       onLocateAddress={locateAddress}
+      onSuggestAddresses={suggestAddresses}
+      onReverseGeocode={reverseGeocode}
       comments={comments}
       savedAddresses={savedAddresses}
       onSaveAddress={saveAddress}
@@ -423,6 +455,8 @@ function Dashboard({
   onLogout,
   onRefresh,
   onLocateAddress,
+  onSuggestAddresses,
+  onReverseGeocode,
   comments,
   savedAddresses,
   onSaveAddress,
@@ -440,6 +474,8 @@ function Dashboard({
   onLogout: () => Promise<void>;
   onRefresh: () => Promise<unknown>;
   onLocateAddress: LocationResolver;
+  onSuggestAddresses: AddressSuggestor;
+  onReverseGeocode: ReverseGeocoder;
   comments: IncidentComment[];
   savedAddresses: SavedAddress[];
   onSaveAddress: (address: string, location: GeoPoint) => Promise<void>;
@@ -452,6 +488,9 @@ function Dashboard({
   const [address, setAddress] = useState("");
   const [committedAddress, setCommittedAddress] = useState("");
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
+  const [autocompleteSuggestions, setAutocompleteSuggestions] = useState<GeoPoint[]>([]);
+  const [autocompleteLoading, setAutocompleteLoading] = useState(false);
+  const [mapPickerActive, setMapPickerActive] = useState(false);
   const [activeCategory, setActiveCategory] = useState<IncidentCategory | "all">("all");
   const [activeSector, setActiveSector] = useState("all");
   const [viewMode, setViewMode] = useState<ViewMode>("current");
@@ -468,6 +507,7 @@ function Dashboard({
   const [incidentEditor, setIncidentEditor] = useState<{ mode: "create" } | { mode: "edit"; incident: StoredIncident } | null>(null);
   const searchRef = useRef<HTMLFormElement>(null);
   const locationRequestRef = useRef(0);
+  const autocompleteRequestRef = useRef(0);
 
   const today = useMemo(() => localDateKey(), []);
   const { currentIncidents, historicalIncidents } = useMemo(() => {
@@ -539,6 +579,37 @@ function Dashboard({
     return () => document.removeEventListener("mousedown", close);
   }, []);
 
+  useEffect(() => {
+    const value = address.trim();
+    const isCommitted = normalizeText(value) === normalizeText(committedAddress);
+    if (value.length < 4 || isCommitted) {
+      autocompleteRequestRef.current += 1;
+      setAutocompleteSuggestions([]);
+      setAutocompleteLoading(false);
+      return;
+    }
+    const requestId = autocompleteRequestRef.current + 1;
+    autocompleteRequestRef.current = requestId;
+    setAutocompleteLoading(true);
+    const timer = window.setTimeout(() => {
+      void onSuggestAddresses(value)
+        .then((results) => {
+          if (autocompleteRequestRef.current !== requestId) return;
+          setAutocompleteSuggestions(results);
+          setSuggestionsOpen(results.length > 0);
+        })
+        .catch(() => {
+          if (autocompleteRequestRef.current === requestId) setAutocompleteSuggestions([]);
+        })
+        .finally(() => {
+          if (autocompleteRequestRef.current === requestId) setAutocompleteLoading(false);
+        });
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [address, committedAddress]);
+
+  const scrollToMap = () => requestAnimationFrame(() => document.getElementById("map")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+
   const locate = async (value: string) => {
     const requestId = locationRequestRef.current + 1;
     locationRequestRef.current = requestId;
@@ -551,6 +622,7 @@ function Dashboard({
       if (!location) setLocationError("Adresa nu a putut fi localizată exact pe hartă. Verifică denumirea și numărul, apoi încearcă din nou.");
       setSelectedLocation(location);
       setSuggestionsOpen(Boolean(location));
+      if (location) scrollToMap();
     } catch (error) {
       if (requestId !== locationRequestRef.current) return;
       setLocationError(error instanceof Error ? error.message : "Adresa nu a putut fi localizată.");
@@ -560,19 +632,66 @@ function Dashboard({
   };
 
   const chooseAddress = (value: string) => {
+    setMapPickerActive(false);
     setAddress(value);
     setCommittedAddress(value);
     setSuggestionsOpen(false);
+    setAutocompleteSuggestions([]);
     setSaveMessage("");
     void locate(value);
-    requestAnimationFrame(() => document.getElementById("address-result")?.scrollIntoView({ behavior: "smooth", block: "center" }));
+    scrollToMap();
+  };
+
+  const chooseAutocomplete = (location: GeoPoint) => {
+    setMapPickerActive(false);
+    autocompleteRequestRef.current += 1;
+    locationRequestRef.current += 1;
+    const value = location.displayName;
+    setAddress(value);
+    setCommittedAddress(value);
+    setSelectedLocation(location);
+    setLocationError("");
+    setLocationLoading(false);
+    setAutocompleteSuggestions([]);
+    setSuggestionsOpen(false);
+    setSaveMessage("");
+    scrollToMap();
+  };
+
+  const choosePointOnMap = async (latitude: number, longitude: number) => {
+    const requestId = locationRequestRef.current + 1;
+    locationRequestRef.current = requestId;
+    autocompleteRequestRef.current += 1;
+    setMapPickerActive(false);
+    setSuggestionsOpen(false);
+    setAutocompleteSuggestions([]);
+    setLocationError("");
+    setLocationLoading(true);
+    const fallbackName = `Punct selectat (${latitude.toFixed(5)}, ${longitude.toFixed(5)})`;
+    const fallback: GeoPoint = { latitude, longitude, displayName: fallbackName, quality: "exact" };
+    setAddress(fallbackName);
+    setCommittedAddress(fallbackName);
+    setSelectedLocation(fallback);
+    try {
+      const resolved = await onReverseGeocode(latitude, longitude);
+      if (locationRequestRef.current !== requestId || !resolved) return;
+      setAddress(resolved.displayName);
+      setCommittedAddress(resolved.displayName);
+      setSelectedLocation(resolved);
+    } catch (error) {
+      if (locationRequestRef.current === requestId) setLocationError(error instanceof Error ? error.message : "Punctul nu a putut fi identificat.");
+    } finally {
+      if (locationRequestRef.current === requestId) setLocationLoading(false);
+    }
   };
 
   const chooseSavedAddress = (saved: SavedAddress) => {
+    setMapPickerActive(false);
     locationRequestRef.current += 1;
     setAddress(saved.address);
     setCommittedAddress(saved.address);
     setSuggestionsOpen(false);
+    setAutocompleteSuggestions([]);
     setLocationError("");
     setLocationLoading(false);
     setSaveMessage("");
@@ -582,7 +701,7 @@ function Dashboard({
       displayName: saved.displayName,
       quality: "exact",
     });
-    requestAnimationFrame(() => document.getElementById("address-result")?.scrollIntoView({ behavior: "smooth", block: "center" }));
+    scrollToMap();
   };
 
   const submitAddress = (event?: FormEvent) => {
@@ -651,17 +770,38 @@ function Dashboard({
             <h1>Este apă la tine<br />în <em>cartier?</em></h1>
             <p>Scrie adresa și verificăm sistările, avariile și lucrările publicate de Apă-Canal Chișinău.</p>
             <form className="address-search" onSubmit={submitAddress} ref={searchRef}>
-              <MapPin className="search-leading" size={22} />
+              <button
+                className={`search-leading map-picker-trigger ${mapPickerActive ? "active" : ""}`}
+                type="button"
+                aria-label="Alege locația direct pe hartă"
+                aria-pressed={mapPickerActive}
+                title="Alege locația direct pe hartă"
+                onClick={() => {
+                  setMapPickerActive((active) => !active);
+                  setSuggestionsOpen(false);
+                  scrollToMap();
+                }}
+              ><MapPin size={22} /></button>
               <input
                 value={address}
                 onChange={(event) => { setAddress(event.target.value); setSuggestionsOpen(true); }}
                 onFocus={() => setSuggestionsOpen(true)}
                 placeholder="Ex: str. Albișoara 86/3"
                 aria-label="Adresa ta"
-                autoComplete="street-address"
+                autoComplete="off"
               />
               <button type="submit">Verifică <ArrowRight size={18} /></button>
-              {suggestionsOpen && !locationLoading && selectedLocation && normalizeText(address) === normalizeText(committedAddress) && radiusSuggestions.length > 0 && (
+              {suggestionsOpen && normalizeText(address) !== normalizeText(committedAddress) && (autocompleteLoading || autocompleteSuggestions.length > 0) && (
+                <div className="suggestions" role="listbox" aria-label="Sugestii de adrese">
+                  <div className="suggestions-title"><Search size={13} /> {autocompleteLoading ? "Căutăm adrese pe hartă…" : "Adrese găsite pe hartă"}</div>
+                  {!autocompleteLoading && autocompleteSuggestions.map((suggestion) => (
+                    <button type="button" key={`${suggestion.latitude}-${suggestion.longitude}`} onClick={() => chooseAutocomplete(suggestion)}>
+                      <MapPin size={15} /> <span><strong>{suggestion.displayName.split(",").slice(0, 3).join(",")}</strong><small>{suggestion.displayName}</small></span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              {suggestionsOpen && !autocompleteLoading && autocompleteSuggestions.length === 0 && !locationLoading && selectedLocation && normalizeText(address) === normalizeText(committedAddress) && radiusSuggestions.length > 0 && (
                 <div className="suggestions" role="listbox">
                   <div className="suggestions-title"><Radar size={13} /> Adrese afectate în raza de {formatDistance(radiusMeters)}</div>
                   {radiusSuggestions.map((suggestion) => (
@@ -676,7 +816,7 @@ function Dashboard({
                 </div>
               )}
             </form>
-            <div className="search-hint"><ShieldCheck size={15} /> Adresa este localizată direct pe hartă; sugestiile sunt numai sistări din raza selectată.</div>
+            <div className="search-hint"><ShieldCheck size={15} /> Scrie pentru autocomplete sau apasă pictograma locației ca să alegi punctul direct pe hartă.</div>
             {session && savedAddresses.length > 0 && (
               <div className="saved-addresses">
                 <span><BookmarkCheck size={14} /> Adresele mele</span>
@@ -746,7 +886,15 @@ function Dashboard({
             <div><span className="section-kicker">Hartă interactivă</span><h2>Deconectări în apropiere</h2><p>Vezi toate cazurile localizate și zona verificată în jurul adresei tale.</p></div>
             <label className="radius-filter"><Radar size={16} /><span>Rază</span><select value={radiusMeters} onChange={(event) => setRadiusMeters(Number(event.target.value))}><option value={500}>500 m</option><option value={1000}>1 km</option><option value={2000}>2 km</option><option value={5000}>5 km</option></select><ChevronDown size={15} /></label>
           </div>
-          <IncidentMap incidents={currentIncidents} selectedLocation={selectedLocation} radiusMeters={radiusMeters} nearbyIds={nearbyIds} />
+          {mapPickerActive && <div className="map-picker-notice"><MapPin size={17} /><span><strong>Alege locația ta</strong> — apasă punctul exact direct pe hartă.</span><button type="button" onClick={() => setMapPickerActive(false)}>Anulează</button></div>}
+          <IncidentMap
+            incidents={currentIncidents}
+            selectedLocation={selectedLocation}
+            radiusMeters={radiusMeters}
+            nearbyIds={nearbyIds}
+            pickMode={mapPickerActive}
+            onPickLocation={(latitude, longitude) => void choosePointOnMap(latitude, longitude)}
+          />
           <p className="map-note"><MapIcon size={15} /> Grupurile gri indică zone fără coordonate precise și nu sunt incluse în calculul razei. Marcajele colorate sunt localizate după adresă.</p>
         </section>
 
