@@ -401,7 +401,41 @@ async function nominatimIncidentSearch(
 async function locateIncident(ctx: any, incident: StoredIncident, spacingMs: number, force = false): Promise<GeoPoint> {
   const normalizedParts = incidentGeocodingParts(incident);
   const deterministicIntersection = intersectionStreets(incident);
-  if (isPlaceholderStreet(normalizedParts.street) || ((!normalizedParts.street || !normalizedParts.house) && !deterministicIntersection)) {
+  if (isPlaceholderStreet(normalizedParts.street)) {
+    return approximateLocation(incident.sector, incident.sourceId);
+  }
+  if (normalizedParts.street && !normalizedParts.house && !deterministicIntersection) {
+    const locality = normalizedParts.city || cleanLocality(incident.sector) || "Chișinău";
+    const query = [normalizedParts.street, locality, "Moldova"].filter(Boolean).join(", ");
+    const queryNormalized = normalizeText(`centru strada ${query}`);
+    const cached: any = await ctx.runQuery(internal.geocodingDb.getCached, { queryNormalized });
+    if (!force && cached?.quality === "approximate") {
+      return {
+        latitude: cached.latitude,
+        longitude: cached.longitude,
+        displayName: cached.displayName,
+        quality: "approximate",
+      };
+    }
+    const streetPoint = await nominatimIncidentSearch(ctx, query, "", spacingMs, normalizedParts.street);
+    if (streetPoint) {
+      const approximateStreetPoint: GeoPoint = {
+        ...streetPoint,
+        displayName: `Poziție aproximativă pe ${streetPoint.displayName}`,
+        quality: "approximate",
+      };
+      await ctx.runMutation(internal.geocodingDb.saveCached, {
+        queryNormalized,
+        latitude: approximateStreetPoint.latitude,
+        longitude: approximateStreetPoint.longitude,
+        displayName: approximateStreetPoint.displayName,
+        quality: approximateStreetPoint.quality,
+      });
+      return approximateStreetPoint;
+    }
+    return approximateLocation(incident.sector, incident.sourceId);
+  }
+  if ((!normalizedParts.street || !normalizedParts.house) && !deterministicIntersection) {
     return approximateLocation(incident.sector, incident.sourceId);
   }
   const aiAddress = await normalizeIncidentWithAi(incident);

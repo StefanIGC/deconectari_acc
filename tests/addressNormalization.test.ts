@@ -39,6 +39,7 @@ describe("ACC address normalization", () => {
     expect(canonicalStreet("str. Sfîntul Nicolai")).toBe("Strada Sfântul Nicolae");
     expect(canonicalStreet("str. Vlaicu Pîrcalab")).toBe("Strada Vlaicu Pârcălab");
     expect(canonicalStreet("str. Mitr. Gurie Grosu")).toBe("Strada Mitropolit Gurie Grosu");
+    expect(canonicalStreet("str. Mitr. Bănulescu Bodoni")).toBe("Strada Mitropolit Gavriil Bănulescu-Bodoni");
     expect(canonicalStreet("str. Potîrnichii")).toBe("Strada Potârnichii");
     expect(canonicalStreet("str. L.Dumitriu")).toBe("Strada Liuba Dumitriu");
     expect(canonicalStreet("str. Fatarilor")).toBe("Strada Făterilor");

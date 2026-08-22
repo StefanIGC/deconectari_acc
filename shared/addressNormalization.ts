@@ -20,6 +20,7 @@ const STREET_ALIASES: Array<[RegExp, string]> = [
   [/\bSf[îâ]ntul\s+Nicolai\b/gi, "Sfântul Nicolae"],
   [/\bVlaicu\s+P[îâ]rcalab\b/gi, "Vlaicu Pârcălab"],
   [/\bMitr\.?\s+Gurie\s+Grosu\b/gi, "Mitropolit Gurie Grosu"],
+  [/\bMitr\.?\s+B[ăa]nulescu[ -]+Bodoni\b/gi, "Mitropolit Gavriil Bănulescu-Bodoni"],
 ];
 
 const LOCALITY_PREFIXES: Array<[RegExp, string]> = [

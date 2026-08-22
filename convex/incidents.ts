@@ -40,22 +40,26 @@ type LocationCandidate = Pick<
   "address" | "sector" | "lastSeenAt" | "latitude" | "longitude" | "geocodeQuality" | "geocodeDisplayName"
 >;
 
-function reusableExactLocations(incidents: LocationCandidate[]): Map<string, StoredLocation> {
+function reusableKnownLocations(incidents: LocationCandidate[]): Map<string, StoredLocation> {
   const locations = new Map<string, StoredLocation>();
   const newestFirst = [...incidents].sort((left, right) => right.lastSeenAt - left.lastSeenAt);
   for (const incident of newestFirst) {
     const key = incidentLocationKey(incident);
+    const reusableQuality = incident.geocodeQuality === "exact" || (
+      incident.geocodeQuality === "approximate" &&
+      incident.geocodeDisplayName?.startsWith("Poziție aproximativă pe") === true
+    );
     if (
       !key ||
       locations.has(key) ||
-      incident.geocodeQuality !== "exact" ||
+      !reusableQuality ||
       incident.latitude === undefined ||
       incident.longitude === undefined
     ) continue;
     locations.set(key, {
       latitude: incident.latitude,
       longitude: incident.longitude,
-      geocodeQuality: "exact",
+      geocodeQuality: incident.geocodeQuality,
       geocodeDisplayName: incident.geocodeDisplayName,
     });
   }
@@ -74,7 +78,7 @@ export const replaceSnapshot = internalMutation({
     const today = localDateKey(args.startedAt);
     const current = await ctx.db.query("incidents").collect();
     const currentBySourceId = new Map(current.map((incident) => [incident.sourceId, incident]));
-    const knownLocations = reusableExactLocations(current);
+    const knownLocations = reusableKnownLocations(current);
     const tombstones = await ctx.db.query("incidentTombstones").collect();
     const deletedSourceIds = new Set(tombstones.map((tombstone) => tombstone.sourceId));
     const visibleIncoming = (args.incidents as ParsedIncident[]).filter((incident) => !deletedSourceIds.has(incident.sourceId));
@@ -151,7 +155,7 @@ export const inheritKnownLocations = internalMutation({
   args: {},
   handler: async (ctx) => {
     const incidents = await ctx.db.query("incidents").collect();
-    const knownLocations = reusableExactLocations(incidents);
+    const knownLocations = reusableKnownLocations(incidents);
     let repaired = 0;
     for (const incident of incidents) {
       if (!incident.active || (incident.latitude !== undefined && incident.longitude !== undefined)) continue;

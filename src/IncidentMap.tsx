@@ -94,7 +94,9 @@ export function IncidentMap({
       const fallback = hasCoordinates
         ? { latitude: incident.latitude!, longitude: incident.longitude! }
         : approximateLocation(incident.sector, incident.sourceId);
-      const key = normalizeText(incident.sector || incident.geocodeDisplayName || "Chișinău");
+      const streetLevelApproximation = incident.geocodeDisplayName?.startsWith("Poziție aproximativă pe") === true;
+      const groupLabel = streetLevelApproximation ? incident.address : (incident.sector || "Chișinău");
+      const key = normalizeText(streetLevelApproximation ? incident.geocodeDisplayName! : (incident.sector || incident.geocodeDisplayName || "Chișinău"));
       const existing = groups.get(key);
       if (existing) {
         const count = existing.incidents.length;
@@ -103,7 +105,7 @@ export function IncidentMap({
         existing.incidents.push(incident);
       } else {
         groups.set(key, {
-          sector: incident.sector || "Chișinău",
+          sector: groupLabel,
           latitude: fallback.latitude,
           longitude: fallback.longitude,
           incidents: [incident],
