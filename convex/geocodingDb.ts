@@ -84,6 +84,18 @@ export const listIncidentsBySourceIds = internalQuery({
   },
 });
 
+export const latestSuccessfulSnapshotAt = internalQuery({
+  args: {},
+  handler: async (ctx) => {
+    const run = await ctx.db
+      .query("scrapeRuns")
+      .order("desc")
+      .filter((filter) => filter.eq(filter.field("status"), "success"))
+      .first();
+    return run?.completedAt ?? null;
+  },
+});
+
 export const setIncidentLocation = internalMutation({
   args: {
     incidentId: v.id("incidents"),

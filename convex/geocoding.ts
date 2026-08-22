@@ -23,6 +23,13 @@ const USER_AGENT = "ApaAproape/1.1 (+https://apa-aproape.stefanchiciuc.workers.d
 
 type NominatimResult = { lat: string; lon: string; display_name: string };
 type BatchResult = { processed: number; exact: number; approximate: number };
+type SnapshotQueueResult = {
+  processed: number;
+  skipped: number;
+  failed: number;
+  remaining: number;
+  retrying: boolean;
+};
 type AiNormalizedAddress = {
   street: string;
   house: string;
@@ -83,9 +90,15 @@ function parseAiAddress(value: unknown): AiNormalizedAddress | null {
   return result.street || result.queries.length > 0 ? result : null;
 }
 
-async function normalizeIncidentWithAi(incident: StoredIncident): Promise<AiNormalizedAddress | null> {
+async function normalizeIncidentWithAi(
+  incident: StoredIncident,
+  required = false,
+): Promise<AiNormalizedAddress | null> {
   const apiKey = process.env.OPENAI_API_KEY?.trim();
-  if (!apiKey) return null;
+  if (!apiKey) {
+    if (required) throw new Error("OPENAI_API_KEY nu este configurată pentru analiza incidentelor ACC.");
+    return null;
+  }
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 25_000);
@@ -142,13 +155,23 @@ async function normalizeIncidentWithAi(incident: StoredIncident): Promise<AiNorm
     });
     const body = (await response.json()) as OpenAiResponse;
     if (!response.ok) {
-      console.warn(`Normalizarea AI a eșuat (${response.status}): ${body.error?.message ?? "răspuns necunoscut"}`);
+      const message = `Normalizarea AI a eșuat (${response.status}): ${body.error?.message ?? "răspuns necunoscut"}`;
+      if (required) throw new Error(message);
+      console.warn(message);
       return null;
     }
     const text = responseText(body);
-    return text ? parseAiAddress(JSON.parse(text)) : null;
+    if (!text) {
+      if (required) throw new Error("Modelul AI nu a returnat un rezultat structurat.");
+      return null;
+    }
+    // A valid empty address is still a completed AI analysis (for example
+    // "str. Fără nume"); mapping then deliberately falls back to an approximate zone.
+    return parseAiAddress(JSON.parse(text));
   } catch (error) {
-    console.warn(`Normalizarea AI a adresei a eșuat: ${error instanceof Error ? error.message : "eroare necunoscută"}`);
+    const message = `Normalizarea AI a adresei a eșuat: ${error instanceof Error ? error.message : "eroare necunoscută"}`;
+    if (required) throw new Error(message);
+    console.warn(message);
     return null;
   } finally {
     clearTimeout(timeout);
@@ -398,15 +421,33 @@ async function nominatimIncidentSearch(
   ) ?? null;
 }
 
-async function locateIncident(ctx: any, incident: StoredIncident, spacingMs: number, force = false): Promise<GeoPoint> {
+async function locateIncident(
+  ctx: any,
+  incident: StoredIncident,
+  spacingMs: number,
+  force = false,
+  requireAi = false,
+): Promise<GeoPoint> {
   const normalizedParts = incidentGeocodingParts(incident);
   const deterministicIntersection = intersectionStreets(incident);
+  // Snapshot imports call the model before any shortcut, including street-only
+  // and placeholder records, so every fetched ACC row receives AI analysis.
+  const aiAddress = await normalizeIncidentWithAi(incident, requireAi);
+  const aiStreetConsistent =
+    !aiAddress?.street ||
+    !normalizedParts.street ||
+    displayHasStreet(aiAddress.street, normalizedParts.street);
+  const useAiAddress =
+    aiAddress && (aiAddress.confidence !== "low" || aiStreetConsistent)
+      ? aiAddress
+      : null;
   if (isPlaceholderStreet(normalizedParts.street)) {
     return approximateLocation(incident.sector, incident.sourceId);
   }
   if (normalizedParts.street && !normalizedParts.house && !deterministicIntersection) {
-    const locality = normalizedParts.city || cleanLocality(incident.sector) || "Chișinău";
-    const query = [normalizedParts.street, locality, "Moldova"].filter(Boolean).join(", ");
+    const street = useAiAddress?.street || normalizedParts.street;
+    const locality = normalizedParts.city || useAiAddress?.locality || cleanLocality(incident.sector) || "Chișinău";
+    const query = useAiAddress?.queries[0] || [street, locality, "Moldova"].filter(Boolean).join(", ");
     const queryNormalized = normalizeText(`centru strada ${query}`);
     const cached: any = await ctx.runQuery(internal.geocodingDb.getCached, { queryNormalized });
     if (!force && cached?.quality === "approximate") {
@@ -417,7 +458,7 @@ async function locateIncident(ctx: any, incident: StoredIncident, spacingMs: num
         quality: "approximate",
       };
     }
-    const streetPoint = await nominatimIncidentSearch(ctx, query, "", spacingMs, normalizedParts.street);
+    const streetPoint = await nominatimIncidentSearch(ctx, query, "", spacingMs, street);
     if (streetPoint) {
       const approximateStreetPoint: GeoPoint = {
         ...streetPoint,
@@ -438,14 +479,9 @@ async function locateIncident(ctx: any, incident: StoredIncident, spacingMs: num
   if ((!normalizedParts.street || !normalizedParts.house) && !deterministicIntersection) {
     return approximateLocation(incident.sector, incident.sourceId);
   }
-  const aiAddress = await normalizeIncidentWithAi(incident);
-  const aiStreetConsistent =
-    !aiAddress?.street ||
-    !normalizedParts.street ||
-    displayHasStreet(aiAddress.street, normalizedParts.street);
-  if (aiAddress && aiStreetConsistent) {
-    if (aiAddress.street && aiAddress.intersectionStreet) {
-      const intersectionCacheKey = normalizeText(`ai intersectie ${aiAddress.street} ${aiAddress.intersectionStreet}`);
+  if (useAiAddress) {
+    if (useAiAddress.street && useAiAddress.intersectionStreet) {
+      const intersectionCacheKey = normalizeText(`ai intersectie ${useAiAddress.street} ${useAiAddress.intersectionStreet}`);
       const cachedIntersection: any = await ctx.runQuery(internal.geocodingDb.getCached, { queryNormalized: intersectionCacheKey });
       if (!force && cachedIntersection?.quality === "exact") {
         return {
@@ -455,7 +491,7 @@ async function locateIncident(ctx: any, incident: StoredIncident, spacingMs: num
           quality: cachedIntersection.quality,
         };
       }
-      const point = await overpassIntersection(aiAddress.street, aiAddress.intersectionStreet);
+      const point = await overpassIntersection(useAiAddress.street, useAiAddress.intersectionStreet);
       if (point) {
         await ctx.runMutation(internal.geocodingDb.saveCached, {
           queryNormalized: intersectionCacheKey,
@@ -468,11 +504,11 @@ async function locateIncident(ctx: any, incident: StoredIncident, spacingMs: num
       }
     }
 
-    const aiHouse = normalizedParts.house || canonicalHouse(aiAddress.house || incident.house);
-    const locality = normalizedParts.city || aiAddress.locality || cleanLocality(incident.sector) || "Chișinău";
-    const aiStreetAddress = `${aiAddress.street}${aiHouse ? ` ${aiHouse}` : ""}`.trim();
+    const aiHouse = normalizedParts.house || canonicalHouse(useAiAddress.house || incident.house);
+    const locality = normalizedParts.city || useAiAddress.locality || cleanLocality(incident.sector) || "Chișinău";
+    const aiStreetAddress = `${useAiAddress.street}${aiHouse ? ` ${aiHouse}` : ""}`.trim();
     const aiQueries = uniqueStrings([
-      ...aiAddress.queries,
+      ...useAiAddress.queries,
       [aiStreetAddress, locality, "Municipiul Chișinău", "Moldova"].filter(Boolean).join(", "),
     ]).slice(0, 5);
     for (const query of aiQueries) {
@@ -486,7 +522,7 @@ async function locateIncident(ctx: any, incident: StoredIncident, spacingMs: num
           quality: cached.quality,
         };
       }
-      const point = await nominatimIncidentSearch(ctx, query, aiHouse, spacingMs, aiAddress.street);
+      const point = await nominatimIncidentSearch(ctx, query, aiHouse, spacingMs, useAiAddress.street);
       if (!point) continue;
       await ctx.runMutation(internal.geocodingDb.saveCached, {
         queryNormalized,
@@ -695,6 +731,102 @@ export const backfillMissing = internalAction({
       });
     }
     return { processed: incidents.length, exact, approximate };
+  },
+});
+
+export const analyzeSnapshotQueue = internalAction({
+  args: {
+    sourceIds: v.array(v.string()),
+    snapshotAt: v.number(),
+    attempt: v.optional(v.number()),
+  },
+  handler: async (ctx, args): Promise<SnapshotQueueResult> => {
+    const sourceIds = args.sourceIds;
+    const [sourceId, ...remainingSourceIds] = sourceIds;
+    if (!sourceId) {
+      return { processed: 0, skipped: 0, failed: 0, remaining: 0, retrying: false };
+    }
+
+    const latestSnapshotAt: number | null = await ctx.runQuery(internal.geocodingDb.latestSuccessfulSnapshotAt, {});
+    if (latestSnapshotAt !== args.snapshotAt) {
+      return {
+        processed: 0,
+        skipped: sourceIds.length,
+        failed: 0,
+        remaining: 0,
+        retrying: false,
+      };
+    }
+
+    const schedule = async (ids: string[], attempt = 0, delayMs = 0) => {
+      if (ids.length === 0) return;
+      await ctx.scheduler.runAfter(delayMs, internal.geocoding.analyzeSnapshotQueue, {
+        sourceIds: ids,
+        snapshotAt: args.snapshotAt,
+        attempt,
+      });
+    };
+
+    const incidents: StoredIncident[] = await ctx.runQuery(internal.geocodingDb.listIncidentsBySourceIds, {
+      sourceIds: [sourceId],
+    });
+    const incident = incidents[0];
+    if (!incident || incident.lastSeenAt !== args.snapshotAt) {
+      await schedule(remainingSourceIds);
+      return {
+        processed: 0,
+        skipped: 1,
+        failed: 0,
+        remaining: remainingSourceIds.length,
+        retrying: false,
+      };
+    }
+
+    try {
+      const point = await locateIncident(ctx, incident, 1_100, false, true);
+      await ctx.runMutation(internal.geocodingDb.setIncidentLocation, {
+        incidentId: incident._id as any,
+        latitude: point.latitude,
+        longitude: point.longitude,
+        geocodeQuality: point.quality,
+        geocodeDisplayName: point.displayName,
+      });
+      await schedule(remainingSourceIds);
+      return {
+        processed: 1,
+        skipped: 0,
+        failed: 0,
+        remaining: remainingSourceIds.length,
+        retrying: false,
+      };
+    } catch (error) {
+      const attempt = Math.max(0, Math.floor(args.attempt ?? 0));
+      if (attempt < 2) {
+        await schedule(sourceIds, attempt + 1, 5_000 * (attempt + 1));
+        console.warn(
+          `Analiza AI pentru ${sourceId} va fi reîncercată: ${error instanceof Error ? error.message : "eroare necunoscută"}`,
+        );
+        return {
+          processed: 0,
+          skipped: 0,
+          failed: 0,
+          remaining: sourceIds.length,
+          retrying: true,
+        };
+      }
+
+      console.error(
+        `Analiza AI pentru ${sourceId} a eșuat după 3 încercări: ${error instanceof Error ? error.message : "eroare necunoscută"}`,
+      );
+      await schedule(remainingSourceIds);
+      return {
+        processed: 0,
+        skipped: 0,
+        failed: 1,
+        remaining: remainingSourceIds.length,
+        retrying: false,
+      };
+    }
   },
 });
 

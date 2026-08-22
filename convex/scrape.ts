@@ -39,12 +39,18 @@ async function refresh(
   const startedAt = Date.now();
   try {
     const incidents = await fetchSnapshot();
-    return await ctx.runMutation(internal.incidents.replaceSnapshot, {
+    const result: RefreshResult = await ctx.runMutation(internal.incidents.replaceSnapshot, {
       incidents,
       trigger,
       startedAt,
       requestedBy,
     });
+    await ctx.scheduler.runAfter(0, internal.geocoding.analyzeSnapshotQueue, {
+      sourceIds: incidents.map((incident) => incident.sourceId),
+      snapshotAt: result.completedAt,
+      attempt: 0,
+    });
+    return result;
   } catch (error) {
     const message = error instanceof Error ? error.message : "Eroare necunoscută la actualizare.";
     await ctx.runMutation(internal.incidents.recordFailure, {
@@ -61,25 +67,11 @@ export const refreshNow = action({
   args: { sessionToken: v.string() },
   handler: async (ctx, args): Promise<RefreshResult> => {
     const session = await requireAdminSession(ctx, args.sessionToken);
-    const result = await refresh(ctx, "manual", session.userId);
-    await ctx.scheduler.runAfter(0, internal.geocoding.backfillMissing, {
-      limit: 12,
-      spacingMs: 1_100,
-      includeApproximate: true,
-    });
-    return result;
+    return refresh(ctx, "manual", session.userId);
   },
 });
 
 export const scheduledRefresh = internalAction({
   args: {},
-  handler: async (ctx): Promise<RefreshResult> => {
-    const result = await refresh(ctx, "scheduled");
-    await ctx.scheduler.runAfter(0, internal.geocoding.backfillMissing, {
-      limit: 8,
-      spacingMs: 15_000,
-      includeApproximate: true,
-    });
-    return result;
-  },
+  handler: async (ctx): Promise<RefreshResult> => refresh(ctx, "scheduled"),
 });
