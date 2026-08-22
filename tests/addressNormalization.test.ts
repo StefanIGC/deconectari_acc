@@ -1,12 +1,18 @@
 import { describe, expect, it } from "vitest";
 import type { StoredIncident } from "../shared/incident";
-import { canonicalStreet, incidentGeocodingQueries, intersectionStreets } from "../shared/addressNormalization";
+import {
+  canonicalStreet,
+  canonicalHouse,
+  incidentGeocodingParts,
+  incidentGeocodingQueries,
+  intersectionStreets,
+} from "../shared/addressNormalization";
 
-const incident = (street: string, house = ""): StoredIncident => ({
+const incident = (street: string, house = "", sector = "Centru"): StoredIncident => ({
   sourceId: "test",
   category: "sewer_incident",
   ticketNumber: "1",
-  sector: "Centru",
+  sector,
   street,
   house,
   address: `${street} ${house}`.trim(),
@@ -33,10 +39,13 @@ describe("ACC address normalization", () => {
     expect(canonicalStreet("str. Vlaicu Pîrcalab")).toBe("Strada Vlaicu Pârcălab");
     expect(canonicalStreet("str. Mitr. Gurie Grosu")).toBe("Strada Mitropolit Gurie Grosu");
     expect(canonicalStreet("str. Potîrnichii")).toBe("Strada Potârnichii");
+    expect(canonicalStreet("str. L.Dumitriu")).toBe("Strada Liuba Dumitriu");
+    expect(canonicalStreet("str. Fatarilor")).toBe("Strada Făterilor");
   });
 
   it("builds precise house-first queries", () => {
     expect(incidentGeocodingQueries(incident("str. Sfîntul Nicolai", "56/1"))[0]).toContain("Strada Sfântul Nicolae 56/1");
+    expect(canonicalHouse("27/A")).toBe("27/A");
   });
 
   it("recognizes a second street stored by ACC in the house column", () => {
@@ -44,5 +53,26 @@ describe("ACC address normalization", () => {
       "Strada Alexei Șciusev",
       "Strada Alexandr Pușkin",
     ]);
+  });
+
+  it("extracts suburb prefixes from compact ACC addresses", () => {
+    expect(incidentGeocodingParts(incident("Bub.Livezilor", "27 A", "Botanica"))).toEqual({
+      street: "Strada Livezilor",
+      house: "27 A",
+      city: "Bubuieci",
+    });
+    expect(incidentGeocodingParts(incident("Hulb.Negruzzi", "17", "Rîşcani"))).toEqual({
+      street: "Strada Constantin Negruzzi",
+      house: "17",
+      city: "Hulboaca",
+    });
+  });
+
+  it("recovers a street and house shifted into the ACC house column", () => {
+    expect(incidentGeocodingParts(incident("Ghidighici/Oras", "Feroviarelor 1/5", "Rîşcani"))).toEqual({
+      street: "Strada Feroviarilor",
+      house: "1/5",
+      city: "Ghidighici",
+    });
   });
 });

@@ -5,7 +5,12 @@ import { action, internalAction } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { GeoPoint } from "../shared/geo";
 import type { StoredIncident } from "../shared/incident";
-import { canonicalHouse, incidentGeocodingQueries, intersectionStreets } from "../shared/addressNormalization";
+import {
+  canonicalHouse,
+  incidentGeocodingParts,
+  incidentGeocodingQueries,
+  intersectionStreets,
+} from "../shared/addressNormalization";
 import { normalizeText, uniqueStrings } from "../shared/text";
 
 const NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";
@@ -218,6 +223,97 @@ async function overpassIntersection(streetA: string, streetB: string): Promise<G
   };
 }
 
+function houseKey(value: string): string {
+  return canonicalHouse(value).toLocaleLowerCase("ro").replace(/[^a-z0-9]/g, "");
+}
+
+function overpassHousePattern(house: string): string {
+  const match = canonicalHouse(house).match(/^(\d+)(?:\/(\d+))?(?:\s*([a-z]))?$/i);
+  if (!match) return "";
+  const [, number, subnumber, suffix] = match;
+  if (subnumber) return `^${number}\\s*\\/\\s*${subnumber}${suffix ? `\\s*${suffix}` : ""}$`;
+  return `^${number}${suffix ? `(?:\\s*[\\/ -]?\\s*)${suffix}` : ""}$`;
+}
+
+function streetTokens(value: string): string[] {
+  return normalizeText(value)
+    .split(" ")
+    .filter((token) => token.length >= 4 && !["strada", "bulevardul", "soseaua"].includes(token));
+}
+
+function streetsOverlap(expected: string, actual: string): boolean {
+  const expectedTokens = streetTokens(expected);
+  const actualTokens = new Set(streetTokens(actual));
+  const matches = expectedTokens.filter((token) => actualTokens.has(token)).length;
+  return expectedTokens.length > 0 && matches >= Math.min(2, expectedTokens.length);
+}
+
+function displayHasStreet(displayName: string, street: string): boolean {
+  const expectedTokens = streetTokens(street);
+  if (expectedTokens.length === 0) return true;
+  const displayTokens = new Set(streetTokens(displayName));
+  const matches = expectedTokens.filter((token) => displayTokens.has(token)).length;
+  return matches >= Math.min(2, expectedTokens.length);
+}
+
+async function overpassAddress(street: string, house: string, locality: string): Promise<GeoPoint | null> {
+  const pattern = overpassHousePattern(house);
+  const tokens = streetTokens(street);
+  const token = tokens[tokens.length - 1];
+  if (!pattern || !token) return null;
+  const query = `[out:json][timeout:25];nwr["addr:housenumber"~${JSON.stringify(pattern)},i]["addr:street"~${JSON.stringify(token)},i](46.82,28.65,47.17,29.16);out center tags;`;
+  const response = await fetch("https://overpass-api.de/api/interpreter", {
+    method: "POST",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "User-Agent": USER_AGENT,
+    },
+    body: new URLSearchParams({ data: query }),
+  });
+  if (!response.ok) return null;
+  const result = (await response.json()) as {
+    elements?: Array<{
+      lat?: number;
+      lon?: number;
+      center?: { lat?: number; lon?: number };
+      tags?: { "addr:housenumber"?: string; "addr:street"?: string };
+    }>;
+  };
+  const expectedHouse = houseKey(house);
+  const candidates = (result.elements ?? [])
+    .map((element) => ({
+      latitude: element.lat ?? element.center?.lat,
+      longitude: element.lon ?? element.center?.lon,
+      house: element.tags?.["addr:housenumber"] ?? "",
+      street: element.tags?.["addr:street"] ?? "",
+    }))
+    .filter(
+      (candidate) =>
+        Number.isFinite(candidate.latitude) &&
+        Number.isFinite(candidate.longitude) &&
+        houseKey(candidate.house) === expectedHouse &&
+        streetsOverlap(street, candidate.street),
+    );
+  if (candidates.length === 0) return null;
+  const normalizedLocality = normalizeText(locality);
+  const centroid = CENTROIDS.find(([name]) => normalizedLocality.includes(name)) ?? ["chisinau", 47.0105, 28.8638];
+  candidates.sort((left, right) => {
+    const leftDistance = (left.latitude! - centroid[1]) ** 2 + (left.longitude! - centroid[2]) ** 2;
+    const rightDistance = (right.latitude! - centroid[1]) ** 2 + (right.longitude! - centroid[2]) ** 2;
+    return leftDistance - rightDistance;
+  });
+  const best = candidates[0];
+  const bestDistance = (best.latitude! - centroid[1]) ** 2 + (best.longitude! - centroid[2]) ** 2;
+  if (normalizedLocality !== "chisinau" && bestDistance > 0.035 ** 2) return null;
+  return {
+    latitude: best.latitude!,
+    longitude: best.longitude!,
+    displayName: `${best.house}, ${best.street}, ${locality || "Municipiul Chișinău"}, Moldova`,
+    quality: "exact",
+  };
+}
+
 async function nominatimSearch(ctx: any, query: string, spacingMs: number): Promise<GeoPoint | null> {
   const [point] = await nominatimSuggestions(ctx, query, 1, spacingMs);
   return point ?? null;
@@ -251,19 +347,34 @@ async function nominatimSuggestions(ctx: any, query: string, limit: number, spac
 
 function displayHasHouse(displayName: string, house: string): boolean {
   if (!house) return true;
-  const escaped = house.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(^|[,\\s])${escaped}(?=[,\\s]|$)`, "i").test(displayName);
+  const expected = houseKey(house);
+  return displayName
+    .split(",")
+    .slice(0, 3)
+    .some((component) => houseKey(component.trim()) === expected);
 }
 
-async function nominatimIncidentSearch(ctx: any, query: string, house: string, spacingMs: number): Promise<GeoPoint | null> {
+async function nominatimIncidentSearch(
+  ctx: any,
+  query: string,
+  house: string,
+  spacingMs: number,
+  expectedStreet = "",
+): Promise<GeoPoint | null> {
   const points = await nominatimSuggestions(ctx, query, 6, spacingMs);
-  if (!house) return points[0] ?? null;
-  return points.find((point) => displayHasHouse(point.displayName, house)) ?? null;
+  return points.find(
+    (point) => displayHasHouse(point.displayName, house) && displayHasStreet(point.displayName, expectedStreet),
+  ) ?? null;
 }
 
 async function locateIncident(ctx: any, incident: StoredIncident, spacingMs: number, force = false): Promise<GeoPoint> {
+  const normalizedParts = incidentGeocodingParts(incident);
   const aiAddress = await normalizeIncidentWithAi(incident);
-  if (aiAddress) {
+  const aiStreetConsistent =
+    !aiAddress?.street ||
+    !normalizedParts.street ||
+    displayHasStreet(aiAddress.street, normalizedParts.street);
+  if (aiAddress && aiStreetConsistent) {
     if (aiAddress.street && aiAddress.intersectionStreet) {
       const intersectionCacheKey = normalizeText(`ai intersectie ${aiAddress.street} ${aiAddress.intersectionStreet}`);
       const cachedIntersection: any = await ctx.runQuery(internal.geocodingDb.getCached, { queryNormalized: intersectionCacheKey });
@@ -288,11 +399,12 @@ async function locateIncident(ctx: any, incident: StoredIncident, spacingMs: num
       }
     }
 
-    const aiHouse = canonicalHouse(aiAddress.house || incident.house);
-    const locality = aiAddress.locality || cleanLocality(incident.sector) || "Chișinău";
+    const aiHouse = normalizedParts.house || canonicalHouse(aiAddress.house || incident.house);
+    const locality = normalizedParts.city || aiAddress.locality || cleanLocality(incident.sector) || "Chișinău";
+    const aiStreetAddress = `${aiAddress.street}${aiHouse ? ` ${aiHouse}` : ""}`.trim();
     const aiQueries = uniqueStrings([
       ...aiAddress.queries,
-      [aiAddress.street, aiHouse, locality, "Municipiul Chișinău", "Moldova"].filter(Boolean).join(", "),
+      [aiStreetAddress, locality, "Municipiul Chișinău", "Moldova"].filter(Boolean).join(", "),
     ]).slice(0, 5);
     for (const query of aiQueries) {
       const queryNormalized = normalizeText(`ai ${query}`);
@@ -305,7 +417,7 @@ async function locateIncident(ctx: any, incident: StoredIncident, spacingMs: num
           quality: cached.quality,
         };
       }
-      const point = await nominatimIncidentSearch(ctx, query, aiHouse, spacingMs);
+      const point = await nominatimIncidentSearch(ctx, query, aiHouse, spacingMs, aiAddress.street);
       if (!point) continue;
       await ctx.runMutation(internal.geocodingDb.saveCached, {
         queryNormalized,
@@ -364,7 +476,7 @@ async function locateIncident(ctx: any, incident: StoredIncident, spacingMs: num
     }
   }
 
-  const expectedHouse = canonicalHouse(incident.house);
+  const expectedHouse = normalizedParts.house;
   for (const query of incidentGeocodingQueries(incident)) {
     const queryNormalized = normalizeText(query);
     const cached: any = await ctx.runQuery(internal.geocodingDb.getCached, { queryNormalized });
@@ -376,7 +488,7 @@ async function locateIncident(ctx: any, incident: StoredIncident, spacingMs: num
         quality: cached.quality,
       };
     }
-    const point = await nominatimIncidentSearch(ctx, query, expectedHouse, spacingMs);
+    const point = await nominatimIncidentSearch(ctx, query, expectedHouse, spacingMs, normalizedParts.street);
     if (!point) continue;
     await ctx.runMutation(internal.geocodingDb.saveCached, {
       queryNormalized,
@@ -386,6 +498,19 @@ async function locateIncident(ctx: any, incident: StoredIncident, spacingMs: num
       quality: point.quality,
     });
     return point;
+  }
+
+  const overpassPoint = await overpassAddress(normalizedParts.street, expectedHouse, normalizedParts.city);
+  if (overpassPoint) {
+    const queryNormalized = normalizeText(`overpass ${normalizedParts.street} ${expectedHouse} ${normalizedParts.city}`);
+    await ctx.runMutation(internal.geocodingDb.saveCached, {
+      queryNormalized,
+      latitude: overpassPoint.latitude,
+      longitude: overpassPoint.longitude,
+      displayName: overpassPoint.displayName,
+      quality: overpassPoint.quality,
+    });
+    return overpassPoint;
   }
 
   const fallback = approximateLocation(incident.sector, incident.sourceId);

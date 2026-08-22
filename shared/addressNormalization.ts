@@ -5,10 +5,29 @@ const STREET_ALIASES: Array<[RegExp, string]> = [
   [/\bA\.?\s+[ȘŞS]ciusev\b/gi, "Alexei Șciusev"],
   [/\b[ȘŞS]ciusev\b/gi, "Șciusev"],
   [/\bPu[șşs]kin\b/gi, "Alexandr Pușkin"],
+  [/\bL\.?\s*Dumitriu\b/gi, "Liuba Dumitriu"],
+  [/\bN\.?\s*Milescu\s+Sp[ăa]taru(?:l)?\b/gi, "Nicolae Milescu Spătaru"],
+  [/\bG\.?\s*Alexandrescu\b/gi, "Grigore Alexandrescu"],
+  [/\bL\.?\s*Damian\b/gi, "Liviu Damian"],
+  [/\bC\.?\s*Negruzzi\b/gi, "Constantin Negruzzi"],
+  [/\bFatarilor\b/gi, "Făterilor"],
+  [/\bF[ăâ]tarilor\b/gi, "Făterilor"],
+  [/\bFeroviarelor\b/gi, "Feroviarilor"],
+  [/\bConstructorilo\b/gi, "Constructorilor"],
+  [/\bStramosilo\b/gi, "Strămoșilor"],
+  [/\bSfinta\s+Vineri\b/gi, "Sfânta Vineri"],
   [/\bPot[îâ]rnichii\b/gi, "Potârnichii"],
   [/\bSf[îâ]ntul\s+Nicolai\b/gi, "Sfântul Nicolae"],
   [/\bVlaicu\s+P[îâ]rcalab\b/gi, "Vlaicu Pârcălab"],
   [/\bMitr\.?\s+Gurie\s+Grosu\b/gi, "Mitropolit Gurie Grosu"],
+];
+
+const LOCALITY_PREFIXES: Array<[RegExp, string]> = [
+  [/^Bub(?:ueci)?(?:\/Sat)?\.?\s*/i, "Bubuieci"],
+  [/^Col\.?\s*/i, "Colonița"],
+  [/^Ghidighici\/Oras\s*/i, "Ghidighici"],
+  [/^Stauc\.?\s*/i, "Stăuceni"],
+  [/^Hulb\.?\s*/i, "Hulboaca"],
 ];
 
 export function canonicalStreet(value: string): string {
@@ -25,7 +44,45 @@ export function canonicalStreet(value: string): string {
 }
 
 export function canonicalHouse(value: string): string {
-  return value.trim().match(/^\d+(?:\/\d+)?(?:\s?[a-z])?/i)?.[0] ?? "";
+  return value.trim().match(/^\d+(?:\/\d+)?(?:\s*(?:\/\s*)?[a-z])?/i)?.[0] ?? "";
+}
+
+export type IncidentGeocodingParts = { street: string; house: string; city: string };
+
+function streetWithPrefix(value: string): string {
+  const street = compactText(value);
+  if (!street) return "";
+  return /^(?:str(?:ada)?\.?|bd\.?|bulevardul|șos\.?|şos\.?|șoseaua)\s*/i.test(street)
+    ? canonicalStreet(street)
+    : canonicalStreet(`Strada ${street}`);
+}
+
+export function incidentGeocodingParts(incident: StoredIncident): IncidentGeocodingParts {
+  const locality = incident.sector.split("(")[0].replace(/\bpartial\s+or\.?$/i, "").trim();
+  let city = !locality || /^(botanica|buiucani|centru|ciocana|r[îi]șcani|telecentru)$/i.test(locality)
+    ? "Chișinău"
+    : locality;
+  let streetInput = compactText(incident.street || incident.affectedStreets[0] || incident.address);
+  let house = canonicalHouse(incident.house);
+
+  for (const [prefix, prefixLocality] of LOCALITY_PREFIXES) {
+    if (!prefix.test(streetInput)) continue;
+    streetInput = compactText(streetInput.replace(prefix, ""));
+    city = prefixLocality;
+    break;
+  }
+
+  if (!streetInput && incident.house) {
+    const embeddedAddress = compactText(incident.house).match(/^(.+?)\s+(\d+(?:\/\d+)?(?:\s?[a-z])?)$/i);
+    if (embeddedAddress) {
+      streetInput = embeddedAddress[1];
+      house = canonicalHouse(embeddedAddress[2]);
+    }
+  }
+
+  let street = streetWithPrefix(streetInput);
+  if (city === "Hulboaca" && /^Strada Negruzzi$/i.test(street)) street = "Strada Constantin Negruzzi";
+  return { street, house, city };
 }
 
 export function intersectionStreets(incident: StoredIncident): [string, string] | null {
@@ -37,12 +94,7 @@ export function intersectionStreets(incident: StoredIncident): [string, string] 
 }
 
 export function incidentGeocodingQueries(incident: StoredIncident): string[] {
-  const locality = incident.sector.split("(")[0].replace(/\bpartial\s+or\.?$/i, "").trim();
-  const city = !locality || /^(botanica|buiucani|centru|ciocana|r[îi]șcani|telecentru)$/i.test(locality)
-    ? "Chișinău"
-    : locality;
-  const street = canonicalStreet(incident.street || incident.affectedStreets[0] || incident.address);
-  const house = canonicalHouse(incident.house);
+  const { street, house, city } = incidentGeocodingParts(incident);
   const suffix = `${city}, Municipiul Chișinău, Moldova`;
   return uniqueStrings([
     [`${street}${house ? ` ${house}` : ""}`, suffix].filter(Boolean).join(", "),
