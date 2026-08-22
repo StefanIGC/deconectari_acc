@@ -559,7 +559,16 @@ function Dashboard({
                   {savedAddresses.map((saved) => (
                     <div className="saved-address-chip" key={saved._id}>
                       <button type="button" onClick={() => chooseSavedAddress(saved)}><MapPin size={13} /> {saved.label}</button>
-                      <button type="button" onClick={() => void onRemoveAddress(saved._id)} aria-label={`Șterge ${saved.label}`}><X size={12} /></button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSaveMessage("");
+                          void onRemoveAddress(saved._id)
+                            .then(() => setSaveMessage("Adresa a fost eliminată din contul tău."))
+                            .catch((error) => setSaveMessage(error instanceof Error ? error.message : "Adresa nu a putut fi eliminată."));
+                        }}
+                        aria-label={`Șterge ${saved.label}`}
+                      ><X size={12} /></button>
                     </div>
                   ))}
                 </div>
