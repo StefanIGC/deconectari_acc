@@ -8,6 +8,7 @@ import { getSessionFromToken, requireAdminSession } from "./lib/session";
 import type { IncidentDraft } from "../shared/incident";
 import type { GeoPoint } from "../shared/geo";
 import { normalizeText } from "../shared/text";
+import { localDateKey } from "../shared/incidentTime";
 
 const category = v.union(
   v.literal("planned_notice"),
@@ -117,5 +118,32 @@ export const remove = action({
       userId: session.userId,
     });
     return true;
+  },
+});
+
+export const bulkRemove = action({
+  args: {
+    token: v.string(),
+    scope: v.union(v.literal("today"), v.literal("all")),
+  },
+  handler: async (ctx, args): Promise<{ deleted: number; commentsDeleted: number; scope: "today" | "all" }> => {
+    const session = await requireAdminSession(ctx, args.token);
+    const date = localDateKey();
+    let deleted = 0;
+    let commentsDeleted = 0;
+    let hasMore = true;
+
+    while (hasMore) {
+      const batch: { deleted: number; commentsDeleted: number; hasMore: boolean } = await ctx.runMutation(
+        internal.communityIncidentsDb.deleteIncidentBatch,
+        { scope: args.scope, date, userId: session.userId },
+      );
+      deleted += batch.deleted;
+      commentsDeleted += batch.commentsDeleted;
+      hasMore = batch.hasMore;
+      if (batch.deleted === 0) break;
+    }
+
+    return { deleted, commentsDeleted, scope: args.scope };
   },
 });

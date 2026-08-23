@@ -40,7 +40,7 @@ import { api } from "../convex/_generated/api";
 import type { IncidentComment, SavedAddress } from "../shared/community";
 import { formatDistance, incidentsWithinRadius, nearbyAddressSuggestions, type GeoPoint, type NearbyIncident } from "../shared/geo";
 import { CATEGORY_LABELS, INCIDENT_CATEGORIES, type IncidentCategory, type IncidentDraft, type StoredIncident } from "../shared/incident";
-import { formatServiceDate, incidentPeriod, incidentServiceDate, incidentWasVisibleOnDate, localDateKey } from "../shared/incidentTime";
+import { formatServiceDate, incidentBelongsToDate, incidentPeriod, incidentServiceDate, incidentWasVisibleOnDate, localDateKey } from "../shared/incidentTime";
 import { normalizeText } from "../shared/text";
 import { IncidentMap } from "./IncidentMap";
 import { mockIncidents } from "./mockData";
@@ -66,6 +66,8 @@ type Summary = {
 
 type AuthMode = "login" | "register";
 type ViewMode = "current" | "history";
+type IncidentDeleteScope = "today" | "all";
+type IncidentDeleteResult = { deleted: number; commentsDeleted: number; scope: IncidentDeleteScope };
 type LocationResolver = (address: string) => Promise<GeoPoint | null>;
 type AddressSuggestor = (address: string) => Promise<GeoPoint[]>;
 type ReverseGeocoder = (latitude: number, longitude: number) => Promise<GeoPoint | null>;
@@ -150,6 +152,7 @@ function ConnectedApp() {
   const createIncidentAction = useAction(api.communityIncidents.create);
   const updateIncidentAction = useAction(api.communityIncidents.update);
   const removeIncidentAction = useAction(api.communityIncidents.remove);
+  const bulkRemoveIncidentsAction = useAction(api.communityIncidents.bulkRemove);
   const [session, setSession] = useState<Session | null>(() => readSession());
   const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>([]);
 
@@ -259,6 +262,11 @@ function ConnectedApp() {
     await removeIncidentAction({ token: session.token, incidentId: incidentId as any });
   };
 
+  const bulkRemoveIncidents = async (scope: IncidentDeleteScope): Promise<IncidentDeleteResult> => {
+    if (!session || session.role !== "admin") throw new Error("Este necesar un cont de administrator.");
+    return await bulkRemoveIncidentsAction({ token: session.token, scope }) as IncidentDeleteResult;
+  };
+
   return (
     <Dashboard
       incidents={incidents}
@@ -279,6 +287,7 @@ function ConnectedApp() {
       onCreateIncident={createIncident}
       onUpdateIncident={updateIncident}
       onRemoveIncident={removeIncident}
+      onBulkRemoveIncidents={bulkRemoveIncidents}
     />
   );
 }
@@ -422,6 +431,18 @@ function DemoApp() {
     setDemoIncidents((current) => current.filter((incident) => (incident._id || incident.sourceId) !== incidentId));
   };
 
+  const bulkRemoveIncidents = async (scope: IncidentDeleteScope): Promise<IncidentDeleteResult> => {
+    if (session?.role !== "admin") throw new Error("Este necesar un cont de administrator.");
+    const today = localDateKey();
+    const selected = demoIncidents.filter((incident) => scope === "all" || incidentBelongsToDate(incident, today));
+    const selectedIds = new Set(selected.map((incident) => incident._id || incident.sourceId));
+    const selectedSourceIds = new Set(selected.map((incident) => incident.sourceId));
+    const deletedComments = comments.filter((comment) => selectedIds.has(comment.incidentId) || selectedSourceIds.has(comment.sourceId));
+    setDemoIncidents((current) => current.filter((incident) => !selectedIds.has(incident._id || incident.sourceId)));
+    setComments((current) => current.filter((comment) => !selectedIds.has(comment.incidentId) && !selectedSourceIds.has(comment.sourceId)));
+    return { deleted: selected.length, commentsDeleted: deletedComments.length, scope };
+  };
+
   return (
     <Dashboard
       incidents={demoIncidents}
@@ -442,6 +463,7 @@ function DemoApp() {
       onCreateIncident={createIncident}
       onUpdateIncident={updateIncident}
       onRemoveIncident={removeIncident}
+      onBulkRemoveIncidents={bulkRemoveIncidents}
     />
   );
 }
@@ -465,6 +487,7 @@ function Dashboard({
   onCreateIncident,
   onUpdateIncident,
   onRemoveIncident,
+  onBulkRemoveIncidents,
 }: {
   incidents: StoredIncident[];
   summary: Summary;
@@ -484,6 +507,7 @@ function Dashboard({
   onCreateIncident: (draft: IncidentDraft) => Promise<void>;
   onUpdateIncident: (incidentId: string, draft: IncidentDraft) => Promise<void>;
   onRemoveIncident: (incidentId: string) => Promise<void>;
+  onBulkRemoveIncidents: (scope: IncidentDeleteScope) => Promise<IncidentDeleteResult>;
 }) {
   const [address, setAddress] = useState("");
   const [committedAddress, setCommittedAddress] = useState("");
@@ -506,6 +530,7 @@ function Dashboard({
   const [savingAddress, setSavingAddress] = useState(false);
   const [saveMessage, setSaveMessage] = useState("");
   const [incidentEditor, setIncidentEditor] = useState<{ mode: "create" } | { mode: "edit"; incident: StoredIncident } | null>(null);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [focusedIncident, setFocusedIncident] = useState<{ sourceId: string; request: number } | null>(null);
   const searchRef = useRef<HTMLFormElement>(null);
   const locationRequestRef = useRef(0);
@@ -536,6 +561,10 @@ function Dashboard({
     return { currentIncidents: current, historicalIncidents: history };
   }, [incidents, today]);
   const viewIncidents = viewMode === "current" ? currentIncidents : historicalIncidents;
+  const todayIncidentCount = useMemo(
+    () => incidents.filter((incident) => incidentBelongsToDate(incident, today)).length,
+    [incidents, today],
+  );
   const viewSummary = useMemo(() => ({ ...buildSummary(viewIncidents), latestRun: summary.latestRun }), [summary.latestRun, viewIncidents]);
   const mapIncidents = useMemo(
     () => incidents.filter((incident) => incidentWasVisibleOnDate(incident, mapDate)),
@@ -738,6 +767,12 @@ function Dashboard({
     }
   };
 
+  const bulkRemove = async (scope: IncidentDeleteScope) => {
+    const result = await onBulkRemoveIncidents(scope);
+    const label = scope === "today" ? "pentru ziua curentă" : "din toate zilele";
+    setRefreshMessage(`Au fost șterse ${result.deleted} ${result.deleted === 1 ? "deconectare" : "deconectări"} ${label}${result.commentsDeleted > 0 ? ` și ${result.commentsDeleted} comentarii asociate` : ""}.`);
+  };
+
   const saveCurrentAddress = async () => {
     if (!selectedLocation || selectedLocation.quality !== "exact") return;
     setSavingAddress(true);
@@ -932,6 +967,9 @@ function Dashboard({
             <button type="button" onClick={() => void refresh()} disabled={refreshing}>
               <RefreshCw size={17} className={refreshing ? "spin" : ""} /> {refreshing ? "Se actualizează…" : "Actualizează acum"}
             </button>
+            <button className="admin-danger" type="button" onClick={() => setBulkDeleteOpen(true)}>
+              <Trash2 size={17} /> Șterge deconectările
+            </button>
             {refreshMessage && <p>{refreshMessage}</p>}
           </section>
         )}
@@ -1013,6 +1051,75 @@ function Dashboard({
           }}
         />
       )}
+      {bulkDeleteOpen && session?.role === "admin" && (
+        <BulkDeleteModal
+          todayCount={todayIncidentCount}
+          totalCount={incidents.length}
+          onClose={() => setBulkDeleteOpen(false)}
+          onDelete={bulkRemove}
+        />
+      )}
+    </div>
+  );
+}
+
+function BulkDeleteModal({
+  todayCount,
+  totalCount,
+  onClose,
+  onDelete,
+}: {
+  todayCount: number;
+  totalCount: number;
+  onClose: () => void;
+  onDelete: (scope: IncidentDeleteScope) => Promise<void>;
+}) {
+  const [scope, setScope] = useState<IncidentDeleteScope | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!scope) return;
+    setBusy(true);
+    setError("");
+    try {
+      await onDelete(scope);
+      onClose();
+    } catch (deleteError) {
+      setError(deleteError instanceof Error ? deleteError.message : "Deconectările nu au putut fi șterse.");
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" role="presentation">
+      <section className="bulk-delete-modal" role="dialog" aria-modal="true" aria-labelledby="bulk-delete-title">
+        <button className="modal-close" type="button" onClick={onClose} disabled={busy} aria-label="Închide"><X size={18} /></button>
+        <div className="modal-symbol danger"><Trash2 size={22} /></div>
+        <h2 id="bulk-delete-title">Șterge deconectările</h2>
+        <p>Alege exact ce perioadă vrei să elimini din aplicație.</p>
+        <form onSubmit={submit}>
+          <fieldset disabled={busy}>
+            <label className={`delete-scope-option ${scope === "today" ? "selected" : ""} ${todayCount === 0 ? "disabled" : ""}`}>
+              <input type="radio" name="delete-scope" value="today" checked={scope === "today"} onChange={() => setScope("today")} disabled={todayCount === 0} />
+              <span><strong>Doar ziua curentă</strong><small>{todayCount} {todayCount === 1 ? "deconectare" : "deconectări"}. Cele planificate pentru zile viitoare și istoricul rămân.</small></span>
+              <CalendarDays size={19} />
+            </label>
+            <label className={`delete-scope-option ${scope === "all" ? "selected" : ""}`}>
+              <input type="radio" name="delete-scope" value="all" checked={scope === "all"} onChange={() => setScope("all")} />
+              <span><strong>Toate deconectările</strong><small>{totalCount} {totalCount === 1 ? "deconectare" : "deconectări"}, inclusiv istoricul și cele planificate.</small></span>
+              <Database size={19} />
+            </label>
+          </fieldset>
+          <div className="bulk-delete-warning"><AlertTriangle size={17} /><span>Acțiunea este definitivă. Se șterg și comentariile asociate, iar înregistrările eliminate nu vor reapărea la refresh.</span></div>
+          {error && <div className="auth-error"><AlertTriangle size={15} /> {error}</div>}
+          <div className="bulk-delete-actions">
+            <button type="button" onClick={onClose} disabled={busy}>Anulează</button>
+            <button className="danger" type="submit" disabled={!scope || busy}>{busy ? "Se șterg…" : "Confirmă ștergerea"}</button>
+          </div>
+        </form>
+      </section>
     </div>
   );
 }

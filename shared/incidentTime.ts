@@ -92,6 +92,10 @@ export function incidentWasVisibleOnDate(incident: StoredIncident, selectedDate:
   return serviceDate === selectedDate;
 }
 
+export function incidentBelongsToDate(incident: StoredIncident, selectedDate: string): boolean {
+  return incidentWasVisibleOnDate(incident, selectedDate);
+}
+
 export function mergeIncidentTimelines(incidents: StoredIncident[]): StoredIncident[] {
   const groups = new Map<string, { selected: StoredIncident; firstSeenAt: number; lastSeenAt: number }>();
   for (const incident of incidents) {

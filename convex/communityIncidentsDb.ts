@@ -1,6 +1,8 @@
 import { v } from "convex/values";
 import { internalMutation, internalQuery } from "./_generated/server";
 import { normalizeText } from "../shared/text";
+import { incidentBelongsToDate } from "../shared/incidentTime";
+import type { StoredIncident } from "../shared/incident";
 
 const category = v.union(
   v.literal("planned_notice"),
@@ -156,5 +158,48 @@ export const deleteIncident = internalMutation({
     for (const comment of comments) await ctx.db.delete(comment._id);
     await ctx.db.delete(incident._id);
     return true;
+  },
+});
+
+export const deleteIncidentBatch = internalMutation({
+  args: {
+    scope: v.union(v.literal("today"), v.literal("all")),
+    date: v.string(),
+    userId: v.id("users"),
+  },
+  handler: async (ctx, args) => {
+    const incidents = await ctx.db.query("incidents").collect();
+    const matching = incidents.filter((incident) =>
+      args.scope === "all" || incidentBelongsToDate(incident as StoredIncident, args.date),
+    );
+    const targets = matching.slice(0, 100);
+    let commentsDeleted = 0;
+
+    for (const incident of targets) {
+      const tombstone = await ctx.db
+        .query("incidentTombstones")
+        .withIndex("by_source_id", (query) => query.eq("sourceId", incident.sourceId))
+        .unique();
+      if (!tombstone) {
+        await ctx.db.insert("incidentTombstones", {
+          sourceId: incident.sourceId,
+          deletedBy: args.userId,
+          deletedAt: Date.now(),
+        });
+      }
+      const comments = await ctx.db
+        .query("comments")
+        .withIndex("by_incident_created", (query) => query.eq("incidentId", incident._id))
+        .collect();
+      for (const comment of comments) await ctx.db.delete(comment._id);
+      commentsDeleted += comments.length;
+      await ctx.db.delete(incident._id);
+    }
+
+    return {
+      deleted: targets.length,
+      commentsDeleted,
+      hasMore: matching.length > targets.length,
+    };
   },
 });

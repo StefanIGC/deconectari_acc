@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { StoredIncident } from "../shared/incident";
-import { extractDateKeys, formatServiceDate, incidentPeriod, incidentWasVisibleOnDate, mergeIncidentTimelines } from "../shared/incidentTime";
+import { extractDateKeys, formatServiceDate, incidentBelongsToDate, incidentPeriod, incidentWasVisibleOnDate, mergeIncidentTimelines } from "../shared/incidentTime";
 
 const base: StoredIncident = {
   sourceId: "test",
@@ -69,6 +69,24 @@ describe("incident time classification", () => {
     };
     expect(incidentWasVisibleOnDate(planned, "2026-08-21")).toBe(false);
     expect(incidentWasVisibleOnDate(planned, "2026-08-26")).toBe(true);
+  });
+
+  it("selects only records belonging to the requested deletion day", () => {
+    const today = "2026-08-23";
+    const operational = {
+      ...base,
+      detectedAt: "22.08.2026",
+      firstSeenAt: Date.UTC(2026, 7, 22, 12),
+      lastSeenAt: Date.UTC(2026, 7, 23, 12),
+    };
+    const futurePlanned = {
+      ...base,
+      category: "planned_notice" as const,
+      rawText: "Lucrări planificate pe 26 august 2026",
+    };
+
+    expect(incidentBelongsToDate(operational, today)).toBe(true);
+    expect(incidentBelongsToDate(futurePlanned, today)).toBe(false);
   });
 
   it("keeps the full observation window when ACC changes a source id", () => {
